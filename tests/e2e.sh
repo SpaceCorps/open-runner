@@ -12,6 +12,10 @@ state() { "$run" list | awk -v id="$1" '$1 == id { print $2 }'; }
 until_state() { for _ in $(seq 60); do [ "$(state "$1")" = "$2" ] && return; sleep 0.5; done; }
 small=(--mem 256M --cpu 1)
 
+# The settings of whoever runs this stay out of it.
+export OPEN_RUNNER_CONFIG_DIR=$tmp/settings
+on_box() { if [ "${OPEN_RUNNER_HOST:?}" = local ]; then sh -c "$1"; else ssh "$OPEN_RUNNER_HOST" "$1"; fi; }
+
 "$run" check >/dev/null || exit 1
 old=$("$run" budget | grep -o '[0-9]*'); "$run" budget 600M >/dev/null
 
@@ -45,26 +49,60 @@ ok "high priority goes first" "$(state "$a") $(state "$b") $(state "$c")" "cance
 "$run" cancel "$b" >/dev/null; until_state "$b" cancelled; ok "cancel in the queue" "$(state "$b")" cancelled
 "$run" cancel "$c" >/dev/null; until_state "$c" cancelled
 
+# Repositories and their disk limits
+"$run" repo remove e2e-app >/dev/null 2>&1
+src=$(on_box 'd=$(mktemp -d); cd "$d"; git init -q -b main; git config user.email e2e@example.com; git config user.name e2e
+echo one > f; printf "cache = [\"keep\"]\nmem = \"256M\"\ncpu = 1\n" > open-runner.toml; git add .; git commit -qm 1; git tag v1; echo two > f; git commit -qam 2; pwd')
+used() { "$run" repo list --json | tr -d ' \n' | sed 's/.*"name":"e2e-app"\([^}]*\)}.*/\1/' | grep -o "\"$1\":[0-9]*" | cut -d: -f2; }
+"$run" repo add "$src" --name e2e-app --disk 300M >/dev/null 2>&1; ok "a repository is added" "$(used limit_mb)" 300
+"$run" repo add "$src" --name e2e-app >/dev/null 2>&1; ok "not twice" $(($? != 0)) 1
+"$run" repo add "$src/nope" --name e2e-nope >/dev/null 2>&1; ok "not one that can't be cloned" "$? $("$run" repo list | grep -c e2e-nope)" "125 0"
+app() { "$run" run --repo e2e-app "$@"; }
+ok "a job on the newest commit" "$(app -- 'cat f; ls -d .git' 2>/dev/null)" "two
+.git"
+ok "a job on a tag" "$(app --ref v1 -- 'cat f' 2>/dev/null)" one
+app --ref nope -- true >/dev/null 2>&1; ok "an unknown branch is an error" $? 125
+on_box "cd '$src' && echo three > f && git commit -qam 3"; ok "a new commit is found" "$(app -- 'cat f' 2>/dev/null)" three
+
+app -- 'head -c 100M /dev/zero > left' 2>/dev/null; app -- 'head -c 100M /dev/zero > left' 2>/dev/null
+before=$(used used_mb); app -- 'head -c 60M /dev/zero > keep/a; head -c 100M /dev/zero > left' > g.log 2>&1
+ok "leftovers count, and go before the limit is reached" "$? $((before >= 200)) $(($(used used_mb) <= 300)) $(grep -c 'cleaned up' g.log)" "0 1 1 1"
+ok "the cache is spared while other leftovers do" "$(app -- 'ls keep' 2>/dev/null | grep -v ^open-runner:)" a
+app -- 'head -c 250M /dev/zero > keep/b; sleep 60' > g.log 2>&1; ok "a job that needs more than the limit stops" "$(grep -c 'open-runner: disk-full' g.log)" 1
+ok "and leaves room" "$(($(used used_mb) <= 300))" 1
+"$run" repo set e2e-app --disk 1G; ok "the limit can change" "$(used limit_mb)" 1024
+app -- 'echo x > keep/x' 2>/dev/null; "$run" repo clean e2e-app >/dev/null; ok "clean keeps the repository" "$(used jobs) $(used cache_mb) $(app -- 'ls keep | wc -l' 2>/dev/null)" "0 0 0"
+"$run" repo remove e2e-app >/dev/null; ok "a repository is removed" "$("$run" repo list | grep -c e2e-app)" 0
+on_box "rm -rf '$src'"
+
 # The web page's calls
-at=http://127.0.0.1:7979; token=abcdefghijklmnop0123
-OPEN_RUNNER_TOKEN=$token "$run" web --listen 127.0.0.1:7979 >/dev/null & web=$!
+at=http://127.0.0.1:7979
+"$run" web --listen 127.0.0.1:7979 >/dev/null 2>&1; ok "web: it doesn't start without a login" $? 125
+echo 'not-a-secret' | "$run" set-login ada >/dev/null
+ok "web: only a hash is kept" "$(grep -c not-a-secret "$tmp/settings/login.toml") $(stat -c %a "$tmp/settings/login.toml")" "0 600"
+"$run" web --listen 127.0.0.1:7979 >/dev/null & web=$!
 for _ in $(seq 50); do curl -s -o /dev/null $at/ && break; sleep 0.1; done
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-api() { curl -s -b "open_runner_7979=$token" -H 'X-Open-Runner: 1' "$@"; }
-ok "web: no token, no answer" "$(code $at/api/overview) $(code -b open_runner_7979=wrong $at/api/overview)" "401 401"
-ok "web: other pages can't post" "$(code -b open_runner_7979=$token -X POST $at/api/clean)" 403
-ok "web: signing in" "$(curl -s -D - -o /dev/null -H 'X-Open-Runner: 1' -d "\"$token\"" $at/api/login | grep -c "^Set-Cookie: open_runner_7979=$token; HttpOnly; SameSite=Strict")" 1
+login() { curl -s -D - -o /dev/null -H 'X-Open-Runner: 1' -d "{\"username\":\"$1\",\"password\":\"$2\"}" $at/api/login; }
+ok "web: a wrong login" "$(login ada nope | head -1 | cut -d' ' -f2) $(login bob not-a-secret | head -1 | cut -d' ' -f2)" "401 401"
+answer=$(login ada not-a-secret); session=$(echo "$answer" | grep -o 'open_runner_7979=[0-9a-f]*')
+ok "web: signing in" "$(echo "$answer" | grep -c '^Set-Cookie: open_runner_7979=[0-9a-f]\{32\}; HttpOnly; SameSite=Strict')" 1
+api() { curl -s -b "$session" -H 'X-Open-Runner: 1' "$@"; }
+ok "web: no session, no answer" "$(code $at/api/overview) $(code -b open_runner_7979=wrong $at/api/overview) $(code -b "$session" $at/api/overview)" "401 401 200"
+ok "web: other pages can't post" "$(code -b "$session" -X POST $at/api/clean)" 403
 up=$(api -X POST $at/api/uploads | grep -o '[0-9a-f]\{32\}')
 api -T in.txt "$at/api/uploads/$up?path=sub/a%20b" >/dev/null
-ok "web: no way out of the upload" "$(code -b open_runner_7979=$token -H 'X-Open-Runner: 1' -T in.txt "$at/api/uploads/$up?path=../x")" 400
+ok "web: no way out of the upload" "$(code -b "$session" -H 'X-Open-Runner: 1' -T in.txt "$at/api/uploads/$up?path=../x")" 400
 w=$(api -d "{\"upload\":\"$up\",\"project\":\"My App\",\"options\":{\"command\":[\"cp -r sub out; ln -s /etc/passwd out/l; cat sub/*\"],\"mem\":\"256M\",\"out\":[\"out\"]}}" $at/api/jobs | grep -o '[0-9]\{8\}-[0-9a-f-]*')
 until_state "$w" done
 ok "web: a job with files" "$(api "$at/api/jobs/$w/log")" hello
 ok "web: the log from a point on" "$(api "$at/api/jobs/$w/log?from=3")" lo
 ok "result files, page and command line" "$(api "$at/api/jobs/$w/files") $("$run" files "$w" | tr -s ' ')" '[{"bytes":6,"path":"out/a b"}]  6 out/a b'
 ok "web: one result" "$(api "$at/api/jobs/$w/file?path=out/a%20b")" hello
-ok "web: a link that leads out is refused" "$(code -b open_runner_7979=$token "$at/api/jobs/$w/file?path=out/l")" 400
+ok "web: a link that leads out is refused" "$(code -b "$session" "$at/api/jobs/$w/file?path=out/l")" 400
 ok "web: all results" "$(api "$at/api/jobs/$w/results.tar" | tar -tf - | grep -c 'a b')" 1
+api -X POST $at/api/logout >/dev/null; ok "web: signing out" "$(code -b "$session" $at/api/overview)" 401
+for _ in 1 2 3 4 5; do login ada nope >/dev/null; done; ok "web: guessing is slowed down" "$(login ada not-a-secret | head -1 | cut -d' ' -f2)" 429
 "$run" fetch "$w" 2>/dev/null; ok "all results on the command line" "$(cat "open-runner-out/$w/out/a b")" hello
 ok "machine-readable list" "$("$run" list --json | grep -c "\"id\": \"$w\"")" 1
 ok "status" "$("$run" status | grep -c 'of 0.6 GB of their memory budget')" 1

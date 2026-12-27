@@ -1,15 +1,7 @@
 # Small commands on the build box, sent over ssh by `open-runner`: sh -s -- <command> [args]
-set -u
-root=$HOME/.open-runner
+# lib.sh goes in front of this file.
 jobs=$root/jobs
-mkdir -p "$jobs"
-boot=$(cat /proc/sys/kernel/random/boot_id)
-
-alive() {
-    [ -f "$1/pid" ] || return 1
-    read -r p b < "$1/pid" || return 1
-    [ "$b" = "$boot" ] && grep -q "^State:.[^ZX]" "/proc/$p/status" 2>/dev/null
-}
+mkdir -p "$jobs" "$root/projects"
 
 # The state in words. A job whose supervisor is gone without a result was cut off, for example by a restart.
 state() {
@@ -30,10 +22,6 @@ find_job() {
     dir=$jobs/$found
 }
 
-budget_mb() {
-    if [ -s "$root/budget_mb" ]; then cat "$root/budget_mb"; else awk '/^MemTotal/ { print int($2 / 1024 * 0.75) }' /proc/meminfo; fi
-}
-
 # One line per job, tab separated: see Job::parse. The command comes last, because it is the only free text.
 list() {
     for d in "$jobs"/*/; do
@@ -41,9 +29,9 @@ list() {
         [ -f "$d/meta" ] || continue
         (
             . "$d/meta"
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
                 "$(cat "$d/started" 2>/dev/null)" "$(cat "$d/ended" 2>/dev/null)" "$CPU" "$MEM_MB" "$DISK_MB" "$TIMEOUT" "$PRIORITY" \
-                "$IMAGE" "$PROJECT" "$TITLE"
+                "$IMAGE" "$PROJECT" "$COMMIT" "$TITLE"
         )
     done
 }
@@ -71,6 +59,18 @@ locate() {
     echo "open-runner: $1 is not in $found (inside a cache, only --out brings it back)" >&2
     exit 4
 }
+
+need_project() {
+    [ -d "$root/projects/$1" ] || { echo "open-runner: there is no repository or project '$1'" >&2; exit 3; }
+}
+
+conf() { # project, url, limit
+    printf "URL='%s'\nLIMIT_MB=%s\n" "$2" "$3" > "$root/projects/$1/conf.new" && mv "$root/projects/$1/conf.new" "$root/projects/$1/conf"
+}
+url_of() { (URL=; [ ! -f "$root/projects/$1/conf" ] || . "$root/projects/$1/conf"; echo "$URL"); }
+
+# git that fails instead of asking for a password.
+quiet_git() { GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new' git "$@"; }
 
 cmd=$1
 shift
@@ -134,10 +134,64 @@ case $cmd in
             d=${d%/}
             case $(state "$d") in
                 queued | running | starting) ;;
-                lost) docker rm -f "open-runner-${d##*/}" >/dev/null 2>&1; rm -rf "$d" && echo "removed ${d##*/}" ;;
-                *) rm -rf "$d" && echo "removed ${d##*/}" ;;
+                lost) docker rm -f "open-runner-${d##*/}" >/dev/null 2>&1; wipe "$d" && echo "removed ${d##*/}" ;;
+                *) wipe "$d" && echo "removed ${d##*/}" ;;
             esac
         done ;;
+    repo-add) # name, url, limit
+        name=$1
+        command -v git >/dev/null || { echo "open-runner: the box has no git" >&2; exit 5; }
+        [ -z "$(url_of "$name")" ] || { echo "open-runner: there is already a repository '$name' (use --name for another name)" >&2; exit 3; }
+        (
+            flock 8
+            wipe "$root/projects/$name/repo.git"
+            if ! quiet_git clone -q --bare -- "$2" "$root/projects/$name/repo.git"; then
+                wipe "$root/projects/$name/repo.git"
+                [ -f "$root/projects/$name/conf" ] || [ -d "$root/projects/$name/cache" ] || wipe "$root/projects/$name"
+                echo "open-runner: the box could not clone $2. For a private repository, give $(id -un)@$(uname -n) access, for example with a deploy key" >&2
+                exit 5
+            fi
+            git -C "$root/projects/$name/repo.git" config uploadpack.allowAnySHA1InWant true
+            conf "$name" "$2" "$3"
+        ) 8> "$(mkdir -p "$root/projects/$name"; echo "$root/projects/$name/lock")" ;;
+    repo-list)
+        for d in "$root"/projects/*/; do
+            d=${d%/}
+            [ -d "$d" ] || continue
+            n=${d##*/}
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$(url_of "$n")" "$(limit_mb "$n")" "$(project_mb "$n")" "$(size_mb "$d/cache")" "$(jobs_of "$n" | wc -l)"
+        done ;;
+    repo-set) # name, limit
+        need_project "$1"
+        conf "$1" "$(url_of "$1")" "$2" ;;
+    repo-clean) # name: all but the repository itself and its settings
+        need_project "$1"
+        busy "$1" '' && { echo "open-runner: a job of $1 is running" >&2; exit 6; }
+        before=$(project_mb "$1")
+        (
+            flock 8
+            wipe "$root/projects/$1/cache"
+            jobs_of "$1" | while IFS= read -r d; do ended "$d" && wipe "$d"; done
+        ) 8> "$root/projects/$1/lock"
+        echo "freed $((before - $(project_mb "$1"))) MB" ;;
+    repo-remove)
+        need_project "$1"
+        jobs_of "$1" | while IFS= read -r d; do ended "$d" || exit 1; done || { echo "open-runner: a job of $1 is running or waiting" >&2; exit 6; }
+        jobs_of "$1" | while IFS= read -r d; do wipe "$d"; done
+        wipe "$root/projects/$1"
+        echo "removed $1" ;;
+    resolve) # name, ref: gets the newest commits; prints the commit, then the repository's open-runner.toml
+        [ -n "$(url_of "$1")" ] || { echo "open-runner: there is no repository '$1' on the box" >&2; exit 3; }
+        cd "$root/projects/$1/repo.git" || exit 1
+        (flock 8; quiet_git fetch -q --prune --tags --force origin '+refs/heads/*:refs/heads/*') 8> "$root/projects/$1/lock" ||
+            { echo "open-runner: could not get the newest commits of $1" >&2; exit 5; }
+        commit=$(git rev-parse -q --verify "$2^{commit}") || { echo "open-runner: $1 has no branch, tag or commit '$2'" >&2; exit 3; }
+        echo "$commit"
+        git show "$commit:open-runner.toml" 2>/dev/null || true ;;
+    docker-list) docker system df --format '{{.Type}}\t{{.Size}}\t{{.Reclaimable}}' ;;
+    docker-clean) # what no container uses and is older than a week, whoever made it
+        docker image prune -af --filter until=168h | tail -n 1
+        docker builder prune -af --filter until=168h | tail -n 1 ;;
     budget)
         [ $# -eq 0 ] || echo "$1" > "$root/budget_mb"
         budget_mb ;;

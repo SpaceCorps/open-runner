@@ -79,9 +79,21 @@ impl Spec {
     }
 }
 
-/// Sends the folder and starts the job. Returns its id.
-pub fn submit(host: &Host, spec: &Spec, folder: &Path, project: &str) -> Result<(String, Sent)> {
+/// What a job works on.
+pub enum Source<'a> {
+    /// A folder on this computer.
+    Folder(&'a Path),
+    /// A commit of the repository on the box that has the project's name.
+    Commit(&'a str),
+}
+
+/// Sends what the job needs and starts it. Returns its id.
+pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str) -> Result<(String, Sent)> {
     let id = new_id();
+    let (folder, commit) = match source {
+        Source::Folder(path) => (Some(*path), ""),
+        Source::Commit(commit) => (None, *commit),
+    };
     let title = spec.command.join(" ").replace(['\n', '\t', '\r'], " ");
     let mut docker: Vec<String> = ["docker", "run", "--init", "--name"].map(String::from).into();
     docker.push(format!("open-runner-{id}"));
@@ -97,17 +109,22 @@ pub fn submit(host: &Host, spec: &Spec, folder: &Path, project: &str) -> Result<
         "--env-file=env".into(),
         "--workdir=/work".into(),
     ]);
-    let mut script = String::from("cd \"$(dirname \"$0\")\" || exit 125\nexec");
+    // Git refuses a repository that belongs to someone else, and to root in the container ./work does.
+    if !spec.env.lines().any(|l| l.starts_with("GIT_CONFIG_COUNT=")) {
+        for v in ["COUNT=1", "KEY_0=safe.directory", "VALUE_0=/work"] {
+            docker.push(format!("--env=GIT_CONFIG_{v}"));
+        }
+    }
+    let mut script = format!(
+        "cd \"$(dirname \"$0\")\" || exit 125\nproject=$(cd ../../projects/{project} && pwd) || exit 125\nexec"
+    );
     for a in &docker {
         script.push(' ');
         script.push_str(&quote(a));
     }
     script.push_str(" -v \"$PWD/work:/work\"");
     for path in &spec.caches {
-        script.push_str(&format!(
-            " -v {}",
-            quote(&format!("{}:{path}", cache_volume(project, path)))
-        ));
+        script.push_str(&format!(" -v \"$project/cache/{}\":{}", cache_key(path), quote(path)));
     }
     script.push(' ');
     script.push_str(&quote(&spec.image));
@@ -122,7 +139,7 @@ pub fn submit(host: &Host, spec: &Spec, folder: &Path, project: &str) -> Result<
     script.push('\n');
 
     let meta = format!(
-        "ID={id}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nTITLE={}\n",
+        "ID={id}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nCOMMIT={}\nTITLE={}\n",
         spec.priority.rank(),
         spec.cpu,
         spec.mem_mb,
@@ -130,6 +147,7 @@ pub fn submit(host: &Host, spec: &Spec, folder: &Path, project: &str) -> Result<
         spec.timeout,
         quote(&spec.image),
         quote(project),
+        commit,
         quote(&title),
     );
 
@@ -143,6 +161,14 @@ pub fn submit(host: &Host, spec: &Spec, folder: &Path, project: &str) -> Result<
             ("run.sh", &script),
             ("env", &spec.env),
             ("outs", &spec.outs.iter().map(|o| format!("{o}\n")).collect::<String>()),
+            (
+                "caches",
+                &spec
+                    .caches
+                    .iter()
+                    .map(|c| format!("{}\n", cache_key(c)))
+                    .collect::<String>(),
+            ),
             ("supervise.sh", remote::SUPERVISE),
         ],
     )?;
@@ -165,12 +191,14 @@ pub struct Job {
     pub priority: String,
     pub image: String,
     pub project: String,
+    /// Empty for a job on a folder that was sent.
+    pub commit: String,
     pub command: String,
 }
 
 impl Job {
     fn parse(line: &str) -> Option<Self> {
-        let f: Vec<&str> = line.splitn(13, '\t').collect();
+        let f: Vec<&str> = line.splitn(14, '\t').collect();
         let [
             id,
             state,
@@ -184,6 +212,7 @@ impl Job {
             priority,
             image,
             project,
+            commit,
             command,
         ] = f[..]
         else {
@@ -207,6 +236,7 @@ impl Job {
             .into(),
             image: image.into(),
             project: project.into(),
+            commit: commit.into(),
             command: command.into(),
         })
     }
@@ -338,7 +368,8 @@ fn cache_path(c: &str) -> Result<String> {
     Ok(path)
 }
 
-fn cache_volume(project: &str, path: &str) -> String {
+/// The name of a cache's folder on the box.
+fn cache_key(path: &str) -> String {
     let safe: String = path
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -347,14 +378,10 @@ fn cache_volume(project: &str, path: &str) -> String {
     let hash = path.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     });
-    format!(
-        "open-runner-cache-{project}-{}-{:08x}",
-        safe.trim_matches('_'),
-        hash as u32
-    )
+    format!("{}-{:08x}", safe.trim_matches('_'), hash as u32)
 }
 
-/// A name that is safe in the name of a Docker volume.
+/// A name that is safe as a folder on the box.
 pub fn project_name(name: &str) -> String {
     let name = name.to_lowercase();
     let safe: String = name
@@ -414,7 +441,7 @@ mod tests {
         for bad in ["", ".", "/", "/work", "a:b", "../x"] {
             assert!(cache_path(bad).is_err(), "{bad}");
         }
-        assert_ne!(cache_volume("p", "/a/b"), cache_volume("p", "/a_b"));
+        assert_ne!(cache_key("/a/b"), cache_key("/a_b"));
     }
 
     #[test]
@@ -427,7 +454,7 @@ mod tests {
     #[test]
     fn overview_of_the_box() {
         let o = parse_overview(
-            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\tx\n",
+            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\t\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\t\tx\n",
         );
         assert_eq!(
             (o.machine.name.as_str(), o.machine.load, o.machine.jobs_mb),

@@ -6,8 +6,16 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 
-pub const SUPERVISE: &str = include_str!("../remote/supervise.sh");
-const CTL: &str = include_str!("../remote/ctl.sh");
+pub const SUPERVISE: &str = concat!(
+    "#!/bin/sh\nset -u\nroot=$(cd \"$1/../..\" && pwd)\n",
+    include_str!("../remote/lib.sh"),
+    include_str!("../remote/supervise.sh"),
+);
+const CTL: &str = concat!(
+    "set -u\nroot=$HOME/.open-runner\n",
+    include_str!("../remote/lib.sh"),
+    include_str!("../remote/ctl.sh"),
+);
 
 pub struct Host(Option<String>);
 
@@ -51,7 +59,7 @@ impl Host {
         self.0.as_deref().unwrap_or("this machine")
     }
 
-    fn ctl_spawn(&self, args: &[&str], stdout: Stdio) -> Result<std::process::Child> {
+    fn ctl_spawn(&self, args: &[&str], stdout: Stdio, stderr: Stdio) -> Result<std::process::Child> {
         let mut script = String::from("sh -s --");
         for a in args {
             script.push(' ');
@@ -61,6 +69,7 @@ impl Host {
             .command(&script)
             .stdin(Stdio::piped())
             .stdout(stdout)
+            .stderr(stderr)
             .spawn()
             .context("could not start ssh")?;
         // A failed write means that the command has already ended; its exit status tells why.
@@ -74,24 +83,29 @@ impl Host {
     }
 
     pub fn ctl_bytes(&self, args: &[&str]) -> Result<Vec<u8>> {
-        let out = self.ctl_spawn(args, Stdio::piped())?.wait_with_output()?;
+        let out = self
+            .ctl_spawn(args, Stdio::piped(), Stdio::piped())?
+            .wait_with_output()?;
+        // What the box says went wrong is the error, so that the web page can show it as well.
+        let said = String::from_utf8_lossy(&out.stderr).replace("open-runner: ", "");
+        ensure!(out.status.success() || said.trim().is_empty(), "{}", said.trim());
         ended(out.status)?;
         Ok(out.stdout)
     }
 
     /// Runs a control command whose output is read as it comes. The caller waits for the child.
     pub fn ctl_stream(&self, args: &[&str]) -> Result<std::process::Child> {
-        self.ctl_spawn(args, Stdio::piped())
+        self.ctl_spawn(args, Stdio::piped(), Stdio::inherit())
     }
 
     /// Runs a control command that prints straight to the terminal.
     pub fn ctl_inherit(&self, args: &[&str]) -> Result<()> {
-        ended(self.ctl_spawn(args, Stdio::inherit())?.wait()?)
+        ended(self.ctl_spawn(args, Stdio::inherit(), Stdio::inherit())?.wait()?)
     }
 
     /// Unpacks the tar stream a control command prints. `tar` refuses paths that lead out of `to`.
     pub fn ctl_untar(&self, args: &[&str], to: &Path) -> Result<()> {
-        let mut child = self.ctl_spawn(args, Stdio::piped())?;
+        let mut child = self.ctl_spawn(args, Stdio::piped(), Stdio::inherit())?;
         let unpacked = tar::Archive::new(child.stdout.take().expect("stdout is piped")).unpack(to);
         ended(child.wait()?)?;
         unpacked.context("could not unpack the results")

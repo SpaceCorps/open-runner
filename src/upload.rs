@@ -1,4 +1,4 @@
-//! Sends the folder as one tar stream. What .gitignore names stays here, and so does .git unless asked for.
+//! Sends a job, and the folder it works on if there is one, as one tar stream. What .gitignore names stays here, and so does .git unless asked for.
 
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ pub struct Sent {
     pub bytes: u64,
 }
 
-pub fn send(host: &Host, id: &str, folder: &Path, with_git: bool, extra: &[(&str, &str)]) -> Result<Sent> {
+pub fn send(host: &Host, id: &str, folder: Option<&Path>, with_git: bool, extra: &[(&str, &str)]) -> Result<Sent> {
     let script = format!(
         "umask 077; d=\"$HOME/.open-runner/jobs/{id}\"; mkdir -p \"$d/work\" && tar -xf - -C \"$d\" && chmod 755 \"$d/work\""
     );
@@ -35,7 +35,7 @@ pub fn send(host: &Host, id: &str, folder: &Path, with_git: bool, extra: &[(&str
     packed.context("could not send the folder")
 }
 
-fn pack(out: impl Write, folder: &Path, with_git: bool, extra: &[(&str, &str)]) -> Result<Sent> {
+fn pack(out: impl Write, folder: Option<&Path>, with_git: bool, extra: &[(&str, &str)]) -> Result<Sent> {
     let mut tar = tar::Builder::new(out);
     tar.follow_symlinks(false);
     let mut sent = Sent::default();
@@ -46,20 +46,22 @@ fn pack(out: impl Write, folder: &Path, with_git: bool, extra: &[(&str, &str)]) 
         h.set_cksum();
         tar.append_data(&mut h, name, text.as_bytes())?;
     }
-    for path in files(folder, with_git)? {
-        let inside = path.strip_prefix(folder)?;
-        let meta = path
-            .symlink_metadata()
-            .with_context(|| format!("{}", inside.display()))?;
-        // Sockets and pipes can't be sent.
-        if !(meta.is_file() || meta.is_dir() || meta.is_symlink()) {
-            continue;
-        }
-        tar.append_path_with_name(&path, Path::new("work").join(inside))
-            .with_context(|| format!("{}", inside.display()))?;
-        if meta.is_file() {
-            sent.files += 1;
-            sent.bytes += meta.len();
+    if let Some(folder) = folder {
+        for path in files(folder, with_git)? {
+            let inside = path.strip_prefix(folder)?;
+            let meta = path
+                .symlink_metadata()
+                .with_context(|| format!("{}", inside.display()))?;
+            // Sockets and pipes can't be sent.
+            if !(meta.is_file() || meta.is_dir() || meta.is_symlink()) {
+                continue;
+            }
+            tar.append_path_with_name(&path, Path::new("work").join(inside))
+                .with_context(|| format!("{}", inside.display()))?;
+            if meta.is_file() {
+                sent.files += 1;
+                sent.bytes += meta.len();
+            }
         }
     }
     tar.into_inner()?.flush()?;
@@ -157,7 +159,7 @@ mod tests {
         std::fs::write(dir.path().join(".gitignore"), "target\n.env\n").unwrap();
         let names = |git| {
             let mut buf = Vec::new();
-            pack(&mut buf, dir.path(), git, &[("meta", "m")]).unwrap();
+            pack(&mut buf, Some(dir.path()), git, &[("meta", "m")]).unwrap();
             let mut names: Vec<String> = tar::Archive::new(&buf[..])
                 .entries()
                 .unwrap()

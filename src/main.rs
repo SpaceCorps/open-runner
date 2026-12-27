@@ -3,7 +3,9 @@
 
 mod config;
 mod jobs;
+mod login;
 mod remote;
+mod repos;
 mod upload;
 mod web;
 
@@ -15,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 
 use config::{Config, Priority, parse_mb};
-use jobs::{Options, Spec, check_id, check_out};
+use jobs::{Options, Source, Spec, check_id, check_out};
 use remote::Host;
 
 #[derive(Parser)]
@@ -30,7 +32,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Send this folder and run a command on it
+    /// Run a command on this folder, or on a repository on the box
     Run(RunArgs),
     /// List the jobs on the box
     List {
@@ -58,24 +60,68 @@ enum Command {
     /// Copy files out of a job into open-runner-out/<id>/ (all its results when no path is given)
     Fetch { id: String, paths: Vec<String> },
     /// Delete every job that has ended
-    Clean,
+    Clean {
+        /// Delete Docker images that no container uses and build cache instead, both older than a week, whoever made them
+        #[arg(long)]
+        docker: bool,
+    },
+    /// Repositories on the box, and how much disk each may use
+    Repo {
+        #[command(subcommand)]
+        command: RepoCommand,
+    },
     /// Show or set the memory all jobs together may use, for example 24G
     Budget { memory: Option<String> },
     /// Check that the box is ready
     Check,
     /// Serve the web page
     Web {
-        /// Address to listen on. Whoever can reach it and has the token can run commands on the box
+        /// Address to listen on. Whoever can reach it and sign in can run commands on the box
         #[arg(long, default_value = "127.0.0.1:7878")]
         listen: SocketAddr,
-        /// Token to sign in with; a new one is made at each start when it is not set
-        #[arg(long, env = "OPEN_RUNNER_TOKEN", hide_env_values = true)]
-        token: Option<String>,
     },
+    /// Set the username and password of the web page (for the page served from this computer)
+    SetLogin { username: String },
+}
+
+#[derive(Subcommand)]
+enum RepoCommand {
+    /// Add a repository, for "run --repo"
+    Add {
+        /// Its address, as the box can clone it
+        url: String,
+        /// A name for it (default: the last part of the address)
+        #[arg(long)]
+        name: Option<String>,
+        /// The most disk it may use, with caches, jobs and everything else builds leave behind
+        #[arg(long, default_value = "50G")]
+        disk: String,
+    },
+    /// List repositories and folders that had jobs, with the disk they use
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change how much disk one may use
+    Set {
+        name: String,
+        #[arg(long)]
+        disk: String,
+    },
+    /// Delete the caches and ended jobs of one
+    Clean { name: String },
+    /// Remove one from the box, with its caches and jobs
+    Remove { name: String },
 }
 
 #[derive(Args)]
 struct RunArgs {
+    /// Use this repository on the box (see "repo add") and not the folder you are in
+    #[arg(long)]
+    repo: Option<String>,
+    /// Branch, tag or commit of the repository
+    #[arg(long = "ref", default_value = "HEAD", requires = "repo")]
+    reference: String,
     /// CPU threads the job may use
     #[arg(long)]
     cpu: Option<f64>,
@@ -104,7 +150,7 @@ struct RunArgs {
     #[arg(short, long)]
     env: Vec<String>,
     /// Send .git as well
-    #[arg(long)]
+    #[arg(long, conflicts_with = "repo")]
     git: bool,
     /// Start the job and return at once
     #[arg(short, long)]
@@ -126,13 +172,20 @@ fn main() -> ExitCode {
 
 fn real_main() -> Result<u8> {
     let cli = Cli::parse();
-    let cwd = std::env::current_dir()?;
-    let config = Config::load(&cwd)?;
+    if let Command::SetLogin { username } = &cli.command {
+        let path = login::Login::new(username, &login::ask_password()?)?.save()?;
+        println!(
+            "The login is set, in {}. Restart 'open-runner web' if it is running.",
+            path.display()
+        );
+        return Ok(0);
+    }
+    let config = Config::user()?;
     let host = Host::new(cli.host.as_deref().or(config.host.as_deref()).context(
         "no box is set: use --host user@box, OPEN_RUNNER_HOST, or host = \"user@box\" in ~/.config/open-runner/config.toml",
     )?)?;
     match cli.command {
-        Command::Run(args) => return run(&host, &config, args),
+        Command::Run(args) => return run(&host, config, args),
         Command::List { json } => list(&host, json)?,
         Command::Status { json } => status(&host, json)?,
         Command::Logs { id, follow } => {
@@ -159,7 +212,8 @@ fn real_main() -> Result<u8> {
             }
             fetch(&host, &jobs::status(&host, &id)?.id, &paths)?;
         }
-        Command::Clean => host.ctl_inherit(&["clean"])?,
+        Command::Clean { docker } => host.ctl_inherit(&[if docker { "docker-clean" } else { "clean" }])?,
+        Command::Repo { command } => repo(&host, command)?,
         Command::Budget { memory } => {
             let mb = match memory {
                 Some(m) => host.ctl(&["budget", &parse_mb(&m)?.to_string()])?,
@@ -171,12 +225,13 @@ fn real_main() -> Result<u8> {
             host.ctl_inherit(&["check"]).context("the box is not ready")?;
             println!("The box is ready.");
         }
-        Command::Web { listen, token } => web::serve(host, listen, token)?,
+        Command::Web { listen } => web::serve(host, listen, login::Login::load()?)?,
+        Command::SetLogin { .. } => unreachable!("handled before the box is needed"),
     }
     Ok(0)
 }
 
-fn run(host: &Host, config: &Config, args: RunArgs) -> Result<u8> {
+fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
     // KEY alone means its value on this computer.
     let env = args.env.into_iter().map(|v| {
         if v.contains('=') {
@@ -198,15 +253,34 @@ fn run(host: &Host, config: &Config, args: RunArgs) -> Result<u8> {
         git: args.git,
         command: args.command,
     };
-    let spec = Spec::new(options, config)?;
     let cwd = std::env::current_dir()?;
-    let project = jobs::project_name(&cwd.file_name().unwrap_or_default().to_string_lossy());
-    let (id, sent) = jobs::submit(host, &spec, &cwd, &project)?;
-    eprintln!(
-        "open-runner: {id} ({} files, {:.1} MB sent)",
-        sent.files,
-        sent.bytes as f64 / 1e6
-    );
+    let (config, project, commit): (Config, String, String);
+    let source = match &args.repo {
+        Some(name) => {
+            let (found, settings) = repos::resolve(host, name, &args.reference)?;
+            config = user.with_project(&settings)?;
+            project = name.clone();
+            commit = found;
+            Source::Commit(&commit)
+        }
+        None => {
+            config = Config::load(&cwd)?;
+            project = jobs::project_name(&cwd.file_name().unwrap_or_default().to_string_lossy());
+            Source::Folder(&cwd)
+        }
+    };
+    let spec = Spec::new(options, &config)?;
+    let (id, sent) = jobs::submit(host, &spec, &source, &project)?;
+    match source {
+        Source::Commit(c) => eprintln!("open-runner: {id} ({project} at {})", &c[..10]),
+        Source::Folder(_) => {
+            eprintln!(
+                "open-runner: {id} ({} files, {:.1} MB sent)",
+                sent.files,
+                sent.bytes as f64 / 1e6
+            )
+        }
+    }
     if args.detach {
         println!("{id}");
         return Ok(0);
@@ -300,6 +374,65 @@ fn status(host: &Host, json: bool) -> Result<()> {
         gb(m.budget_mb)
     );
     println!("Disk    {:.1} of {:.1} GB free", gb(m.disk_free_mb), gb(m.disk_mb));
+    Ok(())
+}
+
+fn repo(host: &Host, command: RepoCommand) -> Result<()> {
+    match command {
+        RepoCommand::Add { url, name, disk } => {
+            let limit = parse_mb(&disk)?;
+            eprintln!("open-runner: cloning {url} on the box");
+            let name = repos::add(host, &url, name.as_deref(), limit)?;
+            println!("Added {name}. Run something on it with: open-runner run --repo {name} -- <command>");
+            let given: u64 = repos::list(host)?.iter().map(|r| r.limit_mb).sum();
+            let disk = jobs::overview(host)?.machine.disk_mb;
+            if given > disk {
+                eprintln!(
+                    "open-runner: the limits now add up to {} GB, more than the {} GB the disk has",
+                    given / 1024,
+                    disk / 1024
+                );
+            }
+        }
+        RepoCommand::List { json } => {
+            let all = repos::list(host)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&all)?);
+                return Ok(());
+            }
+            let gb = |mb: u64| format!("{:.1} GB", mb as f64 / 1024.0);
+            println!(
+                "{:<24} {:>9} {:>9} {:>9} {:>5}  ADDRESS",
+                "NAME", "USED", "LIMIT", "CACHES", "JOBS"
+            );
+            for r in all {
+                let url = if r.url.is_empty() { "(sent folders)" } else { &r.url };
+                println!(
+                    "{:<24} {:>9} {:>9} {:>9} {:>5}  {url}",
+                    r.name,
+                    gb(r.used_mb),
+                    gb(r.limit_mb),
+                    gb(r.cache_mb),
+                    r.jobs
+                );
+            }
+            for d in repos::docker(host)? {
+                println!("Docker {}: {}, not in use: {}", d.kind.to_lowercase(), d.size, d.unused);
+            }
+        }
+        RepoCommand::Set { name, disk } => {
+            repos::check_name(&name)?;
+            host.ctl_inherit(&["repo-set", &name, &parse_mb(&disk)?.to_string()])?;
+        }
+        RepoCommand::Clean { name } => {
+            repos::check_name(&name)?;
+            host.ctl_inherit(&["repo-clean", &name])?;
+        }
+        RepoCommand::Remove { name } => {
+            repos::check_name(&name)?;
+            host.ctl_inherit(&["repo-remove", &name])?;
+        }
+    }
     Ok(())
 }
 

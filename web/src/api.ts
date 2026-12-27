@@ -1,0 +1,132 @@
+/** The calls of `open-runner web`. The fields are those of the Rust structs, in src/jobs.rs and src/repos.rs. */
+
+export interface Job {
+  id: string;
+  state: string;
+  exit: number | null;
+  started: number | null;
+  ended: number | null;
+  cpu: number;
+  mem_mb: number;
+  disk_mb: number;
+  timeout: number;
+  priority: string;
+  image: string;
+  project: string;
+  /** Empty for a job on a folder that was sent. */
+  commit: string;
+  command: string;
+}
+
+export interface Box {
+  now: number;
+  load: number;
+  threads: number;
+  mem_mb: number;
+  mem_free_mb: number;
+  disk_mb: number;
+  disk_free_mb: number;
+  budget_mb: number;
+  jobs_mb: number;
+}
+
+export interface Overview {
+  host: string;
+  box: Box;
+  jobs: Job[];
+}
+
+export interface Repo {
+  name: string;
+  /** Empty for folders that were sent. */
+  url: string;
+  limit_mb: number;
+  used_mb: number;
+  cache_mb: number;
+  jobs: number;
+}
+
+export interface DockerUse {
+  kind: string;
+  size: string;
+  unused: string;
+}
+
+export interface ResultFile {
+  path: string;
+  bytes: number;
+}
+
+/** What can be set for a job. What is left out comes from the project's open-runner.toml. */
+export interface JobOptions {
+  command: string[];
+  out: string[];
+  cache: string[];
+  env: string[];
+  image?: string;
+  cpu?: number;
+  mem?: string;
+  disk?: string;
+  timeout?: string;
+  priority?: string;
+}
+
+export interface NewJob {
+  repo?: string;
+  ref?: string;
+  upload?: string;
+  project?: string;
+  options: JobOptions;
+}
+
+/** There is no session, or it has ended. */
+export class SignedOut extends Error {}
+
+async function call(path: string, init: RequestInit = {}): Promise<Response> {
+  const answer = await fetch(`/api/${path}`, { ...init, headers: { "X-Open-Runner": "1" } });
+  if (answer.ok) return answer;
+  const { message } = (await answer.json().catch(() => ({}))) as { message?: string };
+  if (answer.status === 401 && path !== "login") throw new SignedOut(message);
+  throw new Error(message ?? `The server answered with error ${answer.status}`);
+}
+
+async function get<T>(path: string): Promise<T> {
+  return (await (await call(path)).json()) as T;
+}
+
+async function post<T = { message: string }>(path: string, body: unknown = null): Promise<T> {
+  return (await (await call(path, { method: "POST", body: JSON.stringify(body) })).json()) as T;
+}
+
+const part = encodeURIComponent;
+
+export const api = {
+  login: (username: string, password: string) => post("login", { username, password }),
+  logout: () => post("logout"),
+  overview: () => get<Overview>("overview"),
+  repos: () => get<{ repos: Repo[]; docker: DockerUse[] }>("repos"),
+  addRepo: (url: string, name: string, disk: string) =>
+    post<{ name: string }>("repos", { url, name, disk }),
+  setLimit: (name: string, disk: string) => post(`repos/${part(name)}/limit`, disk),
+  cleanRepo: (name: string) => post(`repos/${part(name)}/clean`),
+  removeRepo: (name: string) => post(`repos/${part(name)}/remove`),
+  cleanDocker: () => post("docker/clean"),
+  startJob: (job: NewJob) => post<{ id: string }>("jobs", job),
+  cancel: (id: string) => post(`jobs/${id}/cancel`),
+  cleanJobs: () => post("clean"),
+  setBudget: (memory: string) => post("budget", memory),
+  files: (id: string) => get<ResultFile[]>(`jobs/${id}/files`),
+  fileUrl: (id: string, path: string) => `/api/jobs/${id}/file?path=${part(path)}`,
+  resultsUrl: (id: string) => `/api/jobs/${id}/results.tar`,
+  newUpload: async () => (await post<{ id: string }>("uploads")).id,
+  upload: (id: string, path: string, file: File) =>
+    call(`uploads/${id}?path=${part(path)}`, { method: "PUT", body: file }),
+  /** The log from a byte on, or its last part when `from` is -1. */
+  log: async (id: string, from: number) => {
+    const answer = await call(`jobs/${id}/log?from=${from}`);
+    return {
+      start: Number(answer.headers.get("X-Log-Start")),
+      bytes: new Uint8Array(await answer.arrayBuffer()),
+    };
+  },
+};

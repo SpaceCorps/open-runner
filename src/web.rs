@@ -1,7 +1,7 @@
 //! The web page and its small API. It calls the same functions as the command line and keeps nothing of its own.
 //!
-//! Whoever is signed in can run commands on the box, so every call needs the token, as a cookie that other sites can't
-//! send. Calls that change something also need a header of our own: a page on another port of the same machine counts
+//! Whoever is signed in can run commands on the box, so every call needs a session, in a cookie that other sites
+//! can't send. Calls that change something also need a header of our own: a page on another port of the same machine counts
 //! as the same site for the cookie, but can't add that header.
 
 use std::collections::HashMap;
@@ -11,48 +11,51 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, ensure};
+use include_dir::{Dir, include_dir};
 use serde::Deserialize;
 use serde_json::json;
 use tempfile::TempDir;
 use tiny_http::{Header, Method, Request, Response, ResponseBox, Server, StatusCode};
 
 use crate::config::{Config, parse_mb};
-use crate::jobs::{self, Options, Spec, check_id, check_out};
+use crate::jobs::{self, Options, Source, Spec, check_id, check_out};
+use crate::login::Login;
 use crate::remote::{Host, ended};
+use crate::repos;
 
-const PAGE: &str = include_str!("../web/index.html");
+/// The built page. `vp build` in web/ makes it, and it is in the repository, so that cargo alone can build the program.
+static PAGE: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
 const THREADS: usize = 16;
 const MAX_JSON: u64 = 1 << 20;
 
+const LOCK: &str = "no thread panics with the lock";
+
 struct App {
     host: Host,
-    token: String,
+    login: Login,
     cookie: String,
+    /// Sessions end when the program does. The newest 100 are kept.
+    sessions: Mutex<Vec<String>>,
+    /// Wrong passwords in a row, and when the last one came.
+    misses: Mutex<(u32, Option<Instant>)>,
     /// Folders being sent by the page, by a random name. A forgotten one goes when 20 newer ones have come.
     uploads: Mutex<Vec<(String, Arc<TempDir>)>>,
 }
 
-pub fn serve(host: Host, listen: SocketAddr, token: Option<String>) -> Result<()> {
-    let token = match token {
-        Some(t) => {
-            ensure!(
-                t.len() >= 16 && t.bytes().all(|b| b.is_ascii_alphanumeric()),
-                "the token needs 16 or more letters and digits"
-            );
-            t
-        }
-        None => random()?,
-    };
+pub fn serve(host: Host, listen: SocketAddr, login: Login) -> Result<()> {
     let server = Server::http(listen).map_err(|e| anyhow!("can't listen on {listen}: {e}"))?;
     let app = App {
         host,
+        login,
         cookie: format!("open_runner_{}", listen.port()),
-        token,
+        sessions: Mutex::default(),
+        misses: Mutex::default(),
         uploads: Mutex::default(),
     };
-    println!("Open Runner for {}: http://{listen}/#{}", app.host.name(), app.token);
+    println!("Open Runner for {}: http://{listen}/", app.host.name());
     std::thread::scope(|s| {
         for _ in 0..THREADS {
             s.spawn(|| {
@@ -77,38 +80,47 @@ impl App {
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         let method = r.method().clone();
 
-        if method == Method::Get && path == "/" {
-            let csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; \
-                       img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-            return Ok(Response::from_string(PAGE)
-                .with_header(header("Content-Type", "text/html; charset=utf-8"))
-                .with_header(header("Content-Security-Policy", csp))
-                .boxed());
+        if method == Method::Get && !path.starts_with("/api/") {
+            return Ok(page(path));
         }
         if method != Method::Get && value(r, "X-Open-Runner").is_none() {
             return Ok(message(403, "the X-Open-Runner header is missing"));
         }
         if method == Method::Post && path == "/api/login" {
-            let token: String = body(r)?;
-            if !same(&token, &self.token) {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                return Ok(message(401, "that token is not right"));
-            }
-            let cookie = format!(
-                "{}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000",
-                self.cookie, self.token
-            );
-            return Ok(message(200, "signed in")
-                .with_header(header("Set-Cookie", &cookie))
-                .boxed());
+            return self.sign_in(body(r)?);
         }
-        if !self.signed_in(r) {
+        let Some(session) = self.session(r) else {
             return Ok(message(401, "sign in first"));
-        }
+        };
         if let ["api", "jobs", id, ..] = parts[..] {
             check_id(id)?;
         }
         match (&method, &parts[..]) {
+            (Method::Post, ["api", "logout"]) => {
+                self.sessions.lock().expect(LOCK).retain(|s| *s != session);
+                Ok(message(200, "signed out"))
+            }
+            (Method::Get, ["api", "repos"]) => Ok(json(
+                200,
+                &json!({ "repos": repos::list(&self.host)?, "docker": repos::docker(&self.host)? }),
+            )),
+            (Method::Post, ["api", "repos"]) => {
+                let new: NewRepo = body(r)?;
+                let name = Some(new.name.trim()).filter(|n| !n.is_empty());
+                let name = repos::add(&self.host, new.url.trim(), name, parse_mb(&new.disk)?)?;
+                Ok(json(200, &json!({ "name": name })))
+            }
+            (Method::Post, ["api", "repos", name, "limit"]) => {
+                repos::check_name(name)?;
+                let disk: String = body(r)?;
+                self.host.ctl(&["repo-set", name, &parse_mb(&disk)?.to_string()])?;
+                Ok(message(200, "the limit is set"))
+            }
+            (Method::Post, ["api", "repos", name, action @ ("clean" | "remove")]) => {
+                repos::check_name(name)?;
+                Ok(message(200, self.host.ctl(&[&format!("repo-{action}"), name])?.trim()))
+            }
+            (Method::Post, ["api", "docker", "clean"]) => Ok(message(200, self.host.ctl(&["docker-clean"])?.trim())),
             (Method::Get, ["api", "overview"]) => {
                 let mut v = serde_json::to_value(jobs::overview(&self.host)?)?;
                 v["host"] = self.host.name().into();
@@ -116,7 +128,7 @@ impl App {
             }
             (Method::Post, ["api", "uploads"]) => {
                 let id = random()?;
-                let mut uploads = self.uploads.lock().expect("no thread panics with the lock");
+                let mut uploads = self.uploads.lock().expect(LOCK);
                 if uploads.len() >= 20 {
                     uploads.remove(0);
                 }
@@ -130,19 +142,27 @@ impl App {
             }
             (Method::Post, ["api", "jobs"]) => {
                 let new: NewJob = body(r)?;
-                let folder = match &new.upload {
-                    Some(id) => self.upload(id)?,
-                    None => Arc::new(TempDir::new()?),
-                };
                 ensure!(
                     new.options.env.iter().all(|v| v.contains('=')),
                     "write variables as KEY=VALUE"
                 );
+                if let Some(name) = &new.repo {
+                    let reference = Some(new.reference.trim()).filter(|r| !r.is_empty()).unwrap_or("HEAD");
+                    let (commit, settings) = repos::resolve(&self.host, name, reference)?;
+                    let spec = Spec::new(new.options, &Config::user()?.with_project(&settings)?)?;
+                    let (id, _) = jobs::submit(&self.host, &spec, &Source::Commit(&commit), name)?;
+                    return Ok(json(200, &json!({ "id": id })));
+                }
+                let folder = match &new.upload {
+                    Some(id) => self.upload(id)?,
+                    None => Arc::new(TempDir::new()?),
+                };
                 let spec = Spec::new(new.options, &Config::load(folder.path())?)?;
-                let (id, _) = jobs::submit(&self.host, &spec, folder.path(), &jobs::project_name(&new.project))?;
+                let source = Source::Folder(folder.path());
+                let (id, _) = jobs::submit(&self.host, &spec, &source, &jobs::project_name(&new.project))?;
                 self.uploads
                     .lock()
-                    .expect("no thread panics with the lock")
+                    .expect(LOCK)
                     .retain(|(u, _)| Some(u) != new.upload.as_ref());
                 Ok(json(200, &json!({ "id": id })))
             }
@@ -177,16 +197,42 @@ impl App {
         }
     }
 
-    fn signed_in(&self, r: &Request) -> bool {
-        value(r, "Cookie").is_some_and(|c| {
-            c.split(';')
-                .filter_map(|c| c.trim().split_once('='))
-                .any(|(k, v)| k == self.cookie && same(v, &self.token))
-        })
+    /// After five wrong passwords in a row, one more may be tried every 10 seconds.
+    fn sign_in(&self, given: Credentials) -> Result<ResponseBox> {
+        // The lock is held on purpose: passwords are tried one at a time.
+        let mut misses = self.misses.lock().expect(LOCK);
+        if misses.0 >= 5 && misses.1.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+            return Ok(message(429, "too many wrong passwords, wait 10 seconds"));
+        }
+        if !self.login.fits(&given.username, &given.password) {
+            *misses = (misses.0 + 1, Some(Instant::now()));
+            return Ok(message(401, "wrong username or password"));
+        }
+        *misses = (0, None);
+        let session = random()?;
+        let cookie = format!(
+            "{}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000",
+            self.cookie
+        );
+        let mut sessions = self.sessions.lock().expect(LOCK);
+        if sessions.len() >= 100 {
+            sessions.remove(0);
+        }
+        sessions.push(session);
+        Ok(message(200, "signed in")
+            .with_header(header("Set-Cookie", &cookie))
+            .boxed())
+    }
+
+    fn session(&self, r: &Request) -> Option<String> {
+        let sessions = self.sessions.lock().expect(LOCK);
+        let cookies = value(r, "Cookie")?.split(';').filter_map(|c| c.trim().split_once('='));
+        let given: Vec<&str> = cookies.filter(|(k, _)| *k == self.cookie).map(|(_, v)| v).collect();
+        sessions.iter().find(|s| given.iter().any(|g| same(g, s))).cloned()
     }
 
     fn upload(&self, id: &str) -> Result<Arc<TempDir>> {
-        let uploads = self.uploads.lock().expect("no thread panics with the lock");
+        let uploads = self.uploads.lock().expect(LOCK);
         uploads
             .iter()
             .find(|(u, _)| u == id)
@@ -248,11 +294,63 @@ impl Drop for Output {
 }
 
 #[derive(Deserialize)]
+struct Credentials {
+    username: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct NewRepo {
+    url: String,
+    #[serde(default)]
+    name: String,
+    disk: String,
+}
+
+/// A job on a repository of the box, on an upload, or on nothing.
+#[derive(Deserialize)]
 struct NewJob {
+    repo: Option<String>,
+    #[serde(default, rename = "ref")]
+    reference: String,
     upload: Option<String>,
     #[serde(default)]
     project: String,
     options: Options,
+}
+
+fn page(path: &str) -> ResponseBox {
+    let name = if path == "/" {
+        "index.html"
+    } else {
+        path.trim_start_matches('/')
+    };
+    let Some(file) = PAGE.get_file(name) else {
+        return message(404, "there is nothing here");
+    };
+    let kind = match name.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript",
+        Some("css") => "text/css",
+        Some("svg") => "image/svg+xml",
+        Some("woff2") => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    // The components set styles on elements, so those are allowed; scripts come from our own files only.
+    let csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; \
+               img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    // The build puts a hash of the contents in the names under assets/.
+    let cache = if name.starts_with("assets/") {
+        "max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    Response::from_data(file.contents())
+        .with_header(header("Content-Type", kind))
+        .with_header(header("Content-Security-Policy", csp))
+        .with_header(header("X-Content-Type-Options", "nosniff"))
+        .with_header(header("Cache-Control", cache))
+        .boxed()
 }
 
 fn save(folder: &Path, path: &str, mut from: impl Read) -> Result<()> {

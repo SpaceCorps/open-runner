@@ -1,0 +1,87 @@
+# Shared by supervise.sh and ctl.sh, and sent in front of them. Both set $root (the folder of Open Runner on the box) first.
+boot=$(cat /proc/sys/kernel/random/boot_id)
+DEFAULT_LIMIT_MB=51200
+
+# True when the supervisor of the job in folder $1 still runs (and the box has not restarted since).
+alive() {
+    [ -f "$1/pid" ] || return 1
+    read -r p b < "$1/pid" || return 1
+    [ "$b" = "$boot" ] && grep -q "^State:.[^ZX]" "/proc/$p/status" 2>/dev/null
+}
+
+budget_mb() {
+    if [ -s "$root/budget_mb" ]; then cat "$root/budget_mb"; else awk '/^MemTotal/ { print int($2 / 1024 * 0.75) }' /proc/meminfo; fi
+}
+
+# Whether the job in folder $1 has ended. One that was cut off counts too, a new one that is still being sent does not.
+ended() {
+    [ -f "$1/exit" ] || { [ -f "$1/pid" ] && ! alive "$1"; }
+}
+
+# The folders of a project's jobs, oldest first.
+jobs_of() {
+    for d in "$root"/jobs/*/; do
+        d=${d%/}
+        [ -f "$d/meta" ] && [ "$(. "$d/meta"; echo "$PROJECT")" = "$1" ] && echo "$d"
+    done
+}
+
+limit_mb() { # project
+    # shellcheck disable=SC2030
+    (LIMIT_MB=; [ ! -f "$root/projects/$1/conf" ] || . "$root/projects/$1/conf"; echo "${LIMIT_MB:-$DEFAULT_LIMIT_MB}")
+}
+
+size_mb() { # paths; those that don't exist count as nothing
+    du -scm -- "$@" 2>/dev/null | awk 'END { print $1 + 0 }'
+}
+
+# All that a project has on the disk: its caches, its copy of the repository, and its jobs with their logs and results.
+project_mb() {
+    # Our own paths have no spaces unless the home folder has some, so the list goes through NUL.
+    { printf '%s\n' "$root/projects/$1"; jobs_of "$1"; } | tr '\n' '\0' | du -scm --files0-from=- 2>/dev/null | awk 'END { print $1 + 0 }'
+}
+
+# Deletes a folder. A job that was cut off may have left files of the container's root in it: Docker deletes those.
+wipe() {
+    rm -rf -- "$1" 2>/dev/null && return
+    image=$(docker images -q | head -n 1)
+    [ -z "$image" ] || docker run --rm --network none --user 0 --entrypoint rm -v "$(dirname "$1"):/wipe" "$image" -rf "/wipe/$(basename "$1")" >/dev/null 2>&1
+    rm -rf -- "$1"
+}
+
+# True when a job of project $1 other than $2 runs now.
+busy() {
+    jobs_of "$1" | (
+        while IFS= read -r d; do
+            [ "$d" != "$2" ] && [ "$(cat "$d/state" 2>/dev/null)" = running ] && alive "$d" && exit 0
+        done
+        exit 1
+    )
+}
+
+# Brings project $1 down to $2 MB as far as it can. What goes first is what is missed least: the folders of ended jobs,
+# then the caches (unless job $3 is not the only one running), then the logs and results of ended jobs. Says what it did.
+make_room() {
+    now_mb=$(project_mb "$1")
+    [ "$now_mb" -gt "$2" ] || return 0
+    before_mb=$now_mb
+    for what in work caches jobs; do
+        if [ $what = caches ]; then
+            [ -d "$root/projects/$1/cache" ] && [ "$4" = caches ] && ! busy "$1" "$3" || continue
+            wipe "$root/projects/$1/cache"
+            now_mb=$(project_mb "$1")
+            [ "$now_mb" -gt "$2" ] || break
+            continue
+        fi
+        jobs_of "$1" > "$root/projects/$1/list"
+        while IFS= read -r d; do
+            [ "$d" != "$3" ] && ended "$d" || continue
+            if [ $what = work ]; then [ -d "$d/work" ] || continue; wipe "$d/work"; else wipe "$d"; fi
+            now_mb=$(project_mb "$1")
+            [ "$now_mb" -gt "$2" ] || break
+        done < "$root/projects/$1/list"
+        [ "$now_mb" -gt "$2" ] || break
+    done
+    rm -f "$root/projects/$1/list"
+    echo "cleaned up $((before_mb - now_mb)) MB of leftovers of $1, it now uses $now_mb MB of its $(limit_mb "$1") MB"
+}

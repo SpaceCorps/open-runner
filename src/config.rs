@@ -1,6 +1,6 @@
 //! Defaults from ~/.config/open-runner/config.toml, overridden by open-runner.toml in the project's folder.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
@@ -44,12 +44,27 @@ pub struct Config {
 }
 
 impl Config {
+    /// The settings of a project in a folder here.
     pub fn load(project: &Path) -> Result<Self> {
-        let user = match std::env::home_dir() {
-            Some(home) => Self::read(&home.join(".config/open-runner/config.toml"))?,
-            None => Self::default(),
-        };
-        let own = Self::read(&project.join("open-runner.toml"))?;
+        match std::fs::read_to_string(project.join("open-runner.toml")) {
+            Ok(text) => Self::user()?.with_project(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::user(),
+            Err(e) => Err(e).context("can't read open-runner.toml"),
+        }
+    }
+
+    /// The person's own settings.
+    pub fn user() -> Result<Self> {
+        match folder() {
+            Some(dir) => Self::read(&dir.join("config.toml")),
+            None => Ok(Self::default()),
+        }
+    }
+
+    /// Puts a project's own settings, the text of its open-runner.toml, over these.
+    pub fn with_project(self, text: &str) -> Result<Self> {
+        let user = self;
+        let own: Self = toml::from_str(text).context("open-runner.toml is not right")?;
         // A project comes from a repository: it may not choose the machine its files are sent to.
         ensure!(
             own.host.is_none(),
@@ -81,6 +96,13 @@ impl Config {
             Err(e) => Err(e).with_context(|| format!("can't read {}", path.display())),
         }
     }
+}
+
+/// Where this computer's settings are: ~/.config/open-runner, or $OPEN_RUNNER_CONFIG_DIR.
+pub fn folder() -> Option<PathBuf> {
+    std::env::var_os("OPEN_RUNNER_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| Some(std::env::home_dir()?.join(".config/open-runner")))
 }
 
 /// "16G", "512M" or "1.5G" in megabytes. A bare number is refused: its unit would be a guess.
@@ -144,10 +166,8 @@ mod tests {
 
     #[test]
     fn a_project_cannot_choose_the_host_or_take_a_secret() {
-        let dir = tempfile::tempdir().unwrap();
         for bad in ["host = \"evil\"", "env = [\"HOME\"]"] {
-            std::fs::write(dir.path().join("open-runner.toml"), bad).unwrap();
-            assert!(Config::load(dir.path()).is_err(), "{bad}");
+            assert!(Config::default().with_project(bad).is_err(), "{bad}");
         }
     }
 }

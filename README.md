@@ -2,9 +2,9 @@
 
 Run builds, tests and other jobs on your own machine instead of your laptop. Open Runner sends a folder over ssh, runs a
 command on it in a container with CPU, memory, disk and time limits, and brings back the log and the results. Jobs that
-don't fit in memory wait in a queue.
+don't fit in memory wait in a queue, and what builds leave behind is deleted before a repository goes over its disk limit.
 
-![The web page: jobs on the left, the live log of one on the right](docs/web.png)
+![The web page: two repositories, with the disk each one uses and may use](docs/web.png)
 
 Use it from the command line or from a web page. The page has nothing that the command line can't do.
 
@@ -18,6 +18,8 @@ open-runner cancel 1f3a                                          # a unique part
 open-runner status                                               # how busy the machine is
 open-runner web                                                  # the web page
 ```
+
+To let Claude Code on your computer use it for heavy builds and tests, see [docs/claude-code.md](docs/claude-code.md).
 
 `Ctrl-C` leaves the job running; `open-runner cancel` stops it. `open-runner run` exits with the command's own exit code.
 `list` and `status` take `--json` for scripts.
@@ -37,20 +39,49 @@ open-runner check
 open-runner budget 12G      # the memory all jobs together may use; leave room for whatever else runs there
 ```
 
-## The web page
-
-`open-runner web` serves it on your own computer and prints a link with a token. It shows the jobs, the live log and how
-busy the machine is, and it can start a job with a folder you pick, stop jobs, download results, set the memory budget and
-delete ended jobs.
-
-To have it always on, run it on the box itself, and give it an address in your private network (for example Tailscale):
+## Repositories and their disk
 
 ```sh
-OPEN_RUNNER_TOKEN=<16 or more letters and digits> open-runner --host local web --listen 100.64.0.5:7878
+open-runner repo add https://github.com/owner/app --disk 60G     # 50G when you don't say
+open-runner run --repo app -- cargo test                         # the newest commit of the main branch
+open-runner run --repo app --ref v1.2 -- cargo build             # a branch, tag or commit
+open-runner repo list                                            # what each one uses, and its limit
+open-runner repo set app --disk 100G
+open-runner repo clean app                                       # its caches and ended jobs
+open-runner repo remove app
+open-runner clean --docker                                       # images and build cache that are old and not in use
 ```
 
-**Whoever has the token can run any command on the box.** The page speaks plain HTTP, so don't put it on the open
-internet.
+The limit counts everything on the box that belongs to the repository: its copy, its caches, and the folders, logs and
+results of its jobs. When a job starts and more than 80 % is in use, Open Runner makes room: first the folders of ended
+jobs go, then the caches, then the logs and results of ended jobs, oldest first. While a job runs only leftovers of other
+jobs go, and if it still doesn't fit, the job is stopped as `disk-full`.
+
+A folder you send has a limit too, under the folder's name: 50 GB until you change it with `repo set`.
+
+The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An
+address with a token in it is refused. Submodules are fetched, Git LFS files are not.
+
+## The web page
+
+```sh
+open-runner set-login <username>      # asks for a password; run it again to change it
+open-runner web
+```
+
+It listens on your own computer, at http://127.0.0.1:7878. Only a hash of the password is kept, in
+`~/.config/open-runner/login.toml`, and there is no login until you set one. The page shows the jobs, the live log and how
+busy the machine is. It can start a job on a repository or a folder you pick, stop jobs, download results, add repositories
+and change their disk limits, set the memory budget and clean up.
+
+To have it always on, run both on the box itself, and give it an address in your private network (for example Tailscale):
+
+```sh
+open-runner --host local web --listen 100.64.0.5:7878
+```
+
+**Whoever can sign in can run any command on the box**, so pick a password that is hard to guess. The page speaks plain
+HTTP: don't put it on the open internet.
 
 ## Settings
 
@@ -77,9 +108,10 @@ Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 2 hour
   set one): a job that doesn't fit waits.
 - **Priority** decides who leaves the queue first, and who gets more CPU when the box is busy (4 times per step). The
   first job in the queue is never overtaken by a smaller one of the same or lower priority.
-- **Disk** is measured every few seconds and the job is stopped when it is over, so a fast writer can overshoot. It
-  counts the job's folder, log and container. **Caches and images are not counted**: they are Docker volumes and images,
-  so look at `docker system df` now and then.
+- **Disk** is measured every few seconds and the job is stopped when it is over, so a fast writer can overshoot. A
+  job has its own limit, for its folder, log and container, and its repository has one for everything together. Docker
+  images are shared, so no limit counts them: `open-runner clean --docker` deletes those older than a week that nothing
+  uses, also ones that Open Runner didn't get.
 - The budget covers only what Open Runner starts, not other containers or GitHub runners.
 
 ## What is sent
@@ -95,9 +127,15 @@ A result inside a cache folder, such as `target/release/app`, comes back only wh
 Each run sends the whole folder again. The Docker socket is not passed in, so `docker build` does not work inside a job;
 build images with a GitHub runner.
 
-## Tests
+## Working on it
 
-`cargo test`, and `OPEN_RUNNER_HOST=user@box tests/e2e.sh` against a machine with Docker that is not in use.
+The page is in [web](web): React, [Vite+](https://viteplus.dev) and the
+[SpaceCorps component library](https://github.com/SpaceCorps/storybook), which is in `web/vendor` because its package
+registry asks for a login. `pnpm install`, then `pnpm dev` next to a running `open-runner web`. Commit `web/dist` after
+`pnpm build`: with it, cargo alone can build the program.
+
+
+Tests: `cargo test`, `pnpm test run` in `web`, and `OPEN_RUNNER_HOST=user@box tests/e2e.sh` against a machine with Docker that is not in use.
 
 ## Licence
 

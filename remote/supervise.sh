@@ -1,26 +1,14 @@
-#!/bin/sh
 # Runs one job on the build box: waits for free memory, starts the container, enforces the time and disk limits,
 # and records the result. Started detached by `open-runner run` with the job's folder as $1.
-set -u
+# lib.sh goes in front of this file.
 cd "$1" || exit 1
 . ./meta
-root=$(cd ../.. && pwd)
-boot=$(cat /proc/sys/kernel/random/boot_id)
+job=$PWD
+project=$root/projects/$PROJECT
 container="open-runner-$ID"
 
 set_state() { printf '%s\n' "$1" > state.new && mv state.new state; }
 note() { printf 'open-runner: %s\n' "$1" >> log; }
-
-# True when the supervisor of the job in folder $1 still runs (and the box has not restarted since).
-alive() {
-    [ -f "$1/pid" ] || return 1
-    read -r p b < "$1/pid" || return 1
-    [ "$b" = "$boot" ] && grep -q "^State:.[^ZX]" "/proc/$p/status" 2>/dev/null
-}
-
-budget_mb() {
-    if [ -s "$root/budget_mb" ]; then cat "$root/budget_mb"; else awk '/^MemTotal/ { print int($2 / 1024 * 0.75) }' /proc/meminfo; fi
-}
 
 # Called with the lock held. True when this job is first in the queue and its memory fits.
 may_start() {
@@ -58,7 +46,7 @@ echo "$$ $boot" > pid
 set_state queued
 
 # Finished jobs are kept for 7 days.
-find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do rm -rf "${f%/exit}"; done
+find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do wipe "${f%/exit}"; done
 
 if [ "$MEM_MB" -gt "$(budget_mb)" ]; then
     note "this job asks for $MEM_MB MB, but jobs may use $(budget_mb) MB in total (see 'open-runner budget')"
@@ -74,11 +62,37 @@ while :; do
     sleep 1
 done
 
-sh ./run.sh >> log 2>&1 &
-client=$!
 started=$(date +%s)
 echo "$started" > started
+
+# Leftovers go before the job starts, while there is still a fifth of the limit left to work in.
+mkdir -p "$project"
+limit=$(limit_mb "$PROJECT")
+(
+    flock 8
+    make_room "$PROJECT" $((limit * 8 / 10)) "$job" caches | sed 's/^/open-runner: /' >> log
+    # The folders for the caches, made by us and not by Docker, so that they are ours.
+    while IFS= read -r c; do mkdir -p "$project/cache/$c"; done < caches
+) 8> "$project/lock"
+
+if [ -n "$COMMIT" ]; then
+    # Only this commit is copied out of the box's copy of the repository, and the job can't reach that copy.
+    if ! (
+        export GIT_LFS_SKIP_SMUDGE=1
+        git -c init.defaultBranch=main init -q work && cd work && git remote add origin "file://$project/repo.git" &&
+            git fetch -q --depth 1 origin "$COMMIT" && git checkout -q FETCH_HEAD &&
+            git remote set-url origin "$(git -C "$project/repo.git" remote get-url origin)" || exit 1
+        [ ! -f .gitmodules ] || git submodule -q update --init --recursive --depth 1
+    ) >> log 2>&1; then
+        note "could not check out $COMMIT"
+        finish failed 125
+    fi
+fi
+
+sh ./run.sh >> log 2>&1 &
+client=$!
 checked=$started
+pause=5
 result=
 while kill -0 "$client" 2>/dev/null; do
     now=$(date +%s)
@@ -87,14 +101,26 @@ while kill -0 "$client" 2>/dev/null; do
     elif [ $((now - started)) -ge "$TIMEOUT" ]; then
         result=timeout
         note "stopped: it ran longer than its limit of $TIMEOUT seconds"
-    elif [ $((now - checked)) -ge 5 ]; then
+    elif [ $((now - checked)) -ge "$pause" ]; then
         layer=$(docker inspect -s -f '{{.SizeRw}}' "$container" 2>/dev/null)
         mb=$(($(du -sm . 2>/dev/null | cut -f1) + ${layer:-0} / 1048576))
-        checked=$(date +%s)
+        all=$(($(project_mb "$PROJECT") + ${layer:-0} / 1048576))
         if [ "$mb" -gt "$DISK_MB" ]; then
             result=disk-full
             note "stopped: it uses $mb MB of disk, its limit is $DISK_MB MB"
+        elif [ "$all" -gt "$limit" ]; then
+            # Ended jobs can still go. The caches can't: this job is using them.
+            (flock 8; make_room "$PROJECT" "$limit" "$job" keep | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
+            all=$(($(project_mb "$PROJECT") + ${layer:-0} / 1048576))
+            if [ "$all" -gt "$limit" ]; then
+                result=disk-full
+                note "stopped: $PROJECT uses $all MB of disk with its caches, its limit is $limit MB (see 'open-runner repo set')"
+            fi
         fi
+        # Measuring a big folder takes a while: never spend more than a tenth of the time on it.
+        checked=$(date +%s)
+        pause=$(((checked - now) * 10))
+        [ "$pause" -ge 5 ] || pause=5
     fi
     if [ -n "$result" ]; then
         docker kill "$container" >/dev/null 2>&1 || kill "$client" 2>/dev/null
@@ -118,16 +144,18 @@ elif [ "$code" -eq 0 ]; then
     code=137
 fi
 
-# Results are copied out through Docker, because a cache folder is a volume and not part of ./work.
+# Results are copied out through Docker, because a cache folder is mounted over it and not part of ./work.
 while IFS= read -r out; do
     to=$(dirname "results/$out")
     mkdir -p "$to" && docker cp -q "$container:/work/$out" "$to/" 2>/dev/null
 done < outs
 docker rm -f "$container" >/dev/null 2>&1
 
-# The container writes as root: hand the files back, so that they can be fetched and deleted.
+# The container writes as root: hand the files back, so that they can be fetched, measured and deleted.
 if [ "$(id -u)" -ne 0 ]; then
-    docker run --rm --network none --user 0 --entrypoint chown -v "$PWD/work:/work" "$IMAGE" -R "$(id -u):$(id -g)" /work \
-        >/dev/null 2>&1 || note "could not take ownership of the files the job wrote"
+    mkdir -p "$project/cache"
+    docker run --rm --network none --user 0 --entrypoint chown -v "$PWD/work:/work" -v "$project/cache:/cache" "$IMAGE" \
+        -R "$(id -u):$(id -g)" /work /cache >/dev/null 2>&1 || note "could not take ownership of the files the job wrote"
 fi
+(flock 8; make_room "$PROJECT" "$limit" "$job" caches | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
 finish "$result" "$code"

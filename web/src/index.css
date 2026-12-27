@@ -1,0 +1,11 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+/* The components' own styles, then the tokens and utilities for the classes used here. */
+@import "@spacecorps/components/style.css";
+@import "@spacecorps/components/styles/index.css";
+
+html,
+body,
+#root {
+  height: 100%;
+}
