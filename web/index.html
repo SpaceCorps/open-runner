@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Runner</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4 2l9 6-9 6z' fill='%23e0662b'/></svg>">
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#f6f5f2, #16171a); --card: light-dark(#fff, #1f2125); --line: light-dark(#dedbd4, #34373d);
+  --text: light-dark(#1d1e20, #e9e8e4); --dim: light-dark(#66645e, #9c9b96); --accent: light-dark(#b8450f, #f08a55); --on-accent: light-dark(#fff, #1b0f08);
+  --good: light-dark(#1f7a45, #6fcf97); --bad: light-dark(#b3261e, #f2837b); --wait: light-dark(#8a6100, #e6bd5a); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; height: 100dvh; display: flex; flex-direction: column; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button:hover { border-color: var(--dim); }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; text-align: left; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 17px; margin: 0; }
+h1 small { font-weight: 400; color: var(--dim); font-size: 14px; margin-left: 6px; }
+.meter { min-width: 130px; font-size: 13px; }
+.meter b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.meter span { color: var(--dim); }
+.bar { height: 4px; border-radius: 2px; background: var(--line); margin-top: 4px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--dim); }
+.bar i.high { background: var(--bad); }
+.push { margin-left: auto; order: 1; }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 380px) 1fr; }
+#side { border-right: 1px solid var(--line); overflow-y: auto; }
+.row { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 10px 20px; }
+.row:hover { background: var(--card); }
+.row[aria-current=true] { background: var(--card); box-shadow: inset 3px 0 var(--accent); }
+.row:focus-visible { outline-offset: -2px; }
+.row code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row div { display: flex; gap: 8px; font-size: 13px; color: var(--dim); }
+.row div :last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
+code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.state { font-weight: 600; }
+.done { color: var(--good); } .running { color: var(--accent); } .queued, .starting, .cancelled { color: var(--wait); }
+.failed, .timeout, .out-of-memory, .disk-full, .rejected, .lost { color: var(--bad); }
+#side footer { padding: 14px 20px; }
+#job { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#job > div { padding: 16px 20px 0; }
+#job h2 { margin: 0 0 4px; font: 600 15px/1.5 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; max-height: 6em; overflow-y: auto; }
+#facts { color: var(--dim); font-size: 13px; }
+#actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+#files { font-size: 13px; margin: 12px 0 0; padding: 0; list-style: none; max-height: 130px; overflow-y: auto; }
+#files li { display: flex; gap: 12px; } #files span { color: var(--dim); }
+#log { flex: 1; margin: 14px 0 0; padding: 14px 20px; overflow: auto; background: light-dark(#fff, #111214); border-top: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; min-height: 120px; }
+#log:empty::before { content: attr(data-empty); color: var(--dim); }
+.empty { padding: 40px 20px; color: var(--dim); max-width: 46ch; }
+dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); padding: 22px; width: min(620px, calc(100vw - 24px)); }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog h2 { margin: 0 0 14px; font-size: 18px; }
+label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 12px; }
+label input, label textarea, label select { display: block; width: 100%; margin-top: 4px; font-weight: 400; font-size: 15px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+label textarea, .mono { font-family: ui-monospace, Menlo, Consolas, monospace !important; font-size: 13px !important; }
+label small, .hint { font-weight: 400; color: var(--dim); font-size: 13px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0 12px; }
+.buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+details { margin-bottom: 12px; } summary { cursor: pointer; font-size: 14px; margin-bottom: 10px; }
+.error { color: var(--bad); overflow-wrap: anywhere; } #notice { padding: 8px 20px; border-bottom: 1px solid var(--line); }
+#back { display: none; }
+@media (max-width: 760px) {
+  header { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; } .meter { min-width: 0; } .push { order: 0; }
+  main { display: block; overflow: auto; } #side { border: 0; }
+  main.open #side, main:not(.open) #job { display: none; }
+  main.open #job { height: 100%; } #back { display: inline-block; }
+}
+</style>
+
+<header>
+  <h1>Open Runner<small id="host"></small></h1>
+  <button class="main push" id="new">New job</button>
+  <div class="meter"><span>CPU load</span> <b id="cpu">–</b><div class="bar"><i id="cpu-bar"></i></div></div>
+  <div class="meter"><span>Memory used</span> <b id="mem">–</b><div class="bar"><i id="mem-bar"></i></div></div>
+  <div class="meter"><span>For jobs</span> <b id="budget">–</b> <button class="link" id="set-budget">Change</button><div class="bar"><i id="budget-bar"></i></div></div>
+  <div class="meter"><span>Disk used</span> <b id="disk">–</b><div class="bar"><i id="disk-bar"></i></div></div>
+</header>
+<div id="notice" class="error" role="alert" hidden></div>
+<main>
+  <nav id="side" aria-label="Jobs"><div id="list"></div><footer><button id="clean" hidden>Delete ended jobs</button></footer></nav>
+  <section id="job">
+    <div class="empty" id="none">Pick a job to see its log.</div>
+    <div id="head" hidden>
+      <h2 id="command"></h2>
+      <div id="facts"></div>
+      <div id="actions"><button id="back">All jobs</button><button id="cancel">Stop job</button><button id="download">Download all results</button></div>
+      <ul id="files"></ul>
+    </div>
+    <pre id="log" tabindex="0" aria-label="Log" hidden></pre>
+  </section>
+</main>
+
+<dialog id="new-dialog" aria-labelledby="new-title">
+  <form id="new-form">
+    <h2 id="new-title">New job</h2>
+    <label>Command<textarea name="command" rows="3" required placeholder="cargo test --workspace"></textarea></label>
+    <label>Folder to send <small>(optional)</small><input type="file" name="folder" webkitdirectory multiple></label>
+    <p class="hint" id="folder-hint" hidden></p>
+    <label>Container image<input name="image" class="mono" placeholder="from your settings, or debian:stable-slim"></label>
+    <div class="grid">
+      <label>CPU threads<input name="cpu" type="number" min="0.1" step="any" placeholder="4"></label>
+      <label>Memory<input name="mem" placeholder="8G"></label>
+      <label>Disk<input name="disk" placeholder="40G"></label>
+      <label>Time limit<input name="timeout" placeholder="2h"></label>
+      <label>Priority<select name="priority"><option value="">Default</option><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label>
+    </div>
+    <details><summary>Results, caches and variables</summary>
+      <label>Results to keep <small>one path per line</small><textarea name="out" rows="2" placeholder="dist"></textarea></label>
+      <label>Cached folders <small>kept for the next job of this project, one per line</small><textarea name="cache" rows="2" placeholder="target"></textarea></label>
+      <label>Environment variables <small>KEY=VALUE, one per line</small><textarea name="env" rows="2"></textarea></label>
+    </details>
+    <p class="error" id="new-error" role="alert" hidden></p>
+    <div class="buttons"><button type="button" data-close>Close</button><button class="main" id="start">Start job</button></div>
+  </form>
+</dialog>
+<dialog id="budget-dialog" aria-labelledby="budget-title">
+  <form id="budget-form">
+    <h2 id="budget-title">Memory for jobs</h2>
+    <label>All jobs together may use<input name="memory" required placeholder="24G"></label>
+    <p class="hint">A job that doesn't fit waits until others end.</p>
+    <p class="error" id="budget-error" role="alert" hidden></p>
+    <div class="buttons"><button type="button" data-close>Close</button><button class="main">Save</button></div>
+  </form>
+</dialog>
+<dialog id="login-dialog" aria-labelledby="login-title">
+  <form id="login-form">
+    <h2 id="login-title">Sign in</h2>
+    <label>Token<input name="token" type="password" autocomplete="current-password" required></label>
+    <p class="hint">It is the last part of the link that <code>open-runner web</code> printed.</p>
+    <p class="error" id="login-error" role="alert" hidden></p>
+    <div class="buttons"><button class="main">Sign in</button></div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const running = s => ["queued", "running", "starting"].includes(s);
+const gb = mb => (mb / 1024).toFixed(mb < 102400 ? 1 : 0);
+let jobs = [], selected = null, view = 0, now = 0;
+
+class SignIn extends Error {}
+async function call(path, options = {}) {
+  const r = await fetch("/api/" + path, { ...options, headers: { "X-Open-Runner": "1" } });
+  if (r.status === 401 && path !== "login") { signIn(); throw new SignIn("sign in first"); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || "error " + r.status);
+  return r;
+}
+const post = (path, body) => call(path, { method: "POST", body: JSON.stringify(body ?? null) });
+function show(el, text) { el.textContent = text || ""; el.hidden = !text; }
+function signIn() { if (!$("login-dialog").open) { document.querySelectorAll("dialog[open]").forEach(d => d.close()); $("login-dialog").showModal(); } }
+
+function span(s) { return s < 60 ? s + "s" : s < 3600 ? `${s / 60 | 0}m ${s % 60}s` : `${s / 3600 | 0}h ${(s / 60 | 0) % 60}m`; }
+const took = j => j.started ? span(Math.max(0, (j.ended || now) - j.started)) : "";
+function meter(name, text, part) {
+  $(name).textContent = text;
+  const bar = $(name + "-bar");
+  bar.style.width = Math.min(100, part * 100) + "%";
+  bar.classList.toggle("high", part > .9 && name !== "budget");
+}
+
+async function refresh() {
+  try {
+    const o = await (await call("overview")).json(), b = o.box;
+    now = b.now; jobs = o.jobs.reverse();
+    $("host").textContent = o.host;
+    meter("cpu", `${b.load.toFixed(1)} / ${b.threads}`, b.load / b.threads);
+    meter("mem", `${gb(b.mem_mb - b.mem_free_mb)} / ${gb(b.mem_mb)} GB`, 1 - b.mem_free_mb / b.mem_mb);
+    meter("budget", `${gb(b.jobs_mb)} / ${gb(b.budget_mb)} GB`, b.jobs_mb / b.budget_mb);
+    meter("disk", `${gb(b.disk_mb - b.disk_free_mb)} / ${gb(b.disk_mb)} GB`, 1 - b.disk_free_mb / b.disk_mb);
+    show($("notice"));
+    drawList(); drawJob();
+  } catch (e) { if (!(e instanceof SignIn)) show($("notice"), "Can't reach the box: " + e.message); }
+}
+
+function el(tag, text, cls) { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; }
+const rows = new Map();
+function drawList() {
+  const list = $("list");
+  if (!jobs.length) { rows.clear(); list.replaceChildren(el("p", "No jobs yet. Start one here, or with open-runner run on the command line.", "empty")); }
+  else {
+    if (!rows.size) list.replaceChildren();
+    const ids = new Set(jobs.map(j => j.id));
+    for (const [id, row] of rows) if (!ids.has(id)) { row.remove(); rows.delete(id); }
+    jobs.forEach((j, i) => {
+      let row = rows.get(j.id);
+      if (!row) {
+        row = el("button", "", "row"); row.append(el("code", j.command), document.createElement("div"));
+        row.onclick = () => select(j.id); rows.set(j.id, row);
+      }
+      row.lastChild.replaceChildren(el("span", j.state.replaceAll("-", " "), "state " + j.state), el("span", j.project), el("span", took(j)));
+      row.setAttribute("aria-current", j.id === selected);
+      if (list.children[i] !== row) list.insertBefore(row, list.children[i] || null);
+    });
+  }
+  $("clean").hidden = !jobs.some(j => !running(j.state));
+}
+function drawJob() {
+  const j = jobs.find(j => j.id === selected);
+  $("none").hidden = !!j; $("head").hidden = $("log").hidden = !j;
+  document.querySelector("main").classList.toggle("open", !!j);
+  if (!j) return;
+  $("command").textContent = j.command;
+  const exit = j.exit == null || j.exit === 0 ? "" : ` (exit code ${j.exit})`;
+  $("facts").replaceChildren(el("span", j.state.replaceAll("-", " ") + exit, "state " + j.state),
+    ` · ${j.project} · ${j.image} · ${j.cpu} CPU, ${gb(j.mem_mb)} GB memory, ${gb(j.disk_mb)} GB disk, up to ${span(j.timeout)} · ${j.priority} priority · ${j.id}`);
+  $("cancel").hidden = !running(j.state);
+  $("log").dataset.empty = j.state === "queued" ? "Waiting for free memory." : running(j.state) ? "No output yet." : "This job printed nothing.";
+}
+
+async function select(id) {
+  selected = id;
+  const mine = ++view, log = $("log"), decoder = new TextDecoder();
+  log.textContent = ""; $("files").replaceChildren(); $("download").hidden = true;
+  drawList(); drawJob();
+  let from = -1, first = true;
+  while (mine === view) {
+    // Look at the state before the log: a job that had ended by then has nothing to add after it.
+    const j = jobs.find(j => j.id === id), over = j && !running(j.state);
+    let got = 0;
+    try {
+      const r = await call(`jobs/${id}/log?from=${from}`), bytes = new Uint8Array(await r.arrayBuffer());
+      if (mine !== view) return;
+      const start = +r.headers.get("X-Log-Start"), stick = first || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      if (first && start > 0) log.append("[earlier lines are left out; open-runner logs shows them all]\n");
+      got = bytes.length; from = start + got; first = false;
+      if (got) {
+        log.append(decoder.decode(bytes, { stream: true }).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\r\n/g, "\n"));
+        while (log.childNodes.length > 200) log.firstChild.remove();
+        if (stick) log.scrollTop = log.scrollHeight;
+      }
+    } catch (e) { if (mine !== view) return; }
+    if (over && !got) break;
+    if (!got) await new Promise(r => setTimeout(r, 1000));
+  }
+  if (mine === view) files(id, mine);
+}
+async function files(id, mine) {
+  try {
+    const found = await (await call(`jobs/${id}/files`)).json();
+    if (mine !== view) return;
+    $("download").hidden = !found.length;
+    $("files").replaceChildren(...found.map(f => {
+      const li = document.createElement("li"), b = el("button", f.path, "link");
+      b.onclick = () => save(`jobs/${id}/file?path=${encodeURIComponent(f.path)}`);
+      li.append(b, el("span", f.bytes < 1000 ? f.bytes + " bytes" : f.bytes < 1e6 ? (f.bytes / 1e3).toFixed(1) + " kB" : (f.bytes / 1e6).toFixed(1) + " MB"));
+      return li;
+    }));
+  } catch (e) { if (!(e instanceof SignIn)) show($("notice"), e.message); }
+}
+function save(path) { const a = document.createElement("a"); a.href = "/api/" + path; a.download = ""; a.click(); }
+
+$("download").onclick = () => save(`jobs/${selected}/results.tar`);
+$("back").onclick = () => { selected = null; view++; drawList(); drawJob(); };
+$("cancel").onclick = async () => { try { await post(`jobs/${selected}/cancel`); } catch (e) { show($("notice"), e.message); } refresh(); };
+$("clean").onclick = async () => {
+  if (!confirm("Delete every job that has ended, with its log and results?")) return;
+  try { await post("clean"); } catch (e) { show($("notice"), e.message); }
+  refresh();
+};
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
+$("login-dialog").oncancel = e => e.preventDefault();
+$("new").onclick = () => { show($("new-error")); $("new-dialog").showModal(); };
+$("set-budget").onclick = () => { show($("budget-error")); $("budget-dialog").showModal(); };
+
+// Folders that are made on the box anyway. .gitignore is applied before the box gets the files.
+const skipped = [".git", "node_modules", "target", "open-runner-out"];
+const picked = () => [...$("new-form").folder.files].map(f => ({ file: f, path: f.webkitRelativePath.split("/").slice(1).join("/") }))
+  .filter(f => !f.path.split("/").some(p => skipped.includes(p)));
+$("new-form").folder.onchange = () => {
+  const n = picked().length;
+  show($("folder-hint"), $("new-form").folder.files.length && `${n} ${n === 1 ? "file" : "files"} will be sent. Folders named ${skipped.join(", ")} are left out.`);
+};
+$("new-form").onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, start = $("start"), lines = n => f[n].value.split("\n").map(s => s.trim()).filter(Boolean);
+  const options = { command: [f.command.value], out: lines("out"), cache: lines("cache"), env: lines("env") };
+  for (const n of ["image", "mem", "disk", "timeout", "priority"]) if (f[n].value.trim()) options[n] = f[n].value.trim();
+  if (f.cpu.value) options.cpu = +f.cpu.value;
+  start.disabled = true; show($("new-error"));
+  try {
+    const all = picked(), project = f.folder.files[0]?.webkitRelativePath.split("/")[0] || "web";
+    let upload = null;
+    if (f.folder.files.length) {
+      upload = (await (await post("uploads")).json()).id;
+      const todo = [...all];
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (let x; x = todo.shift();) {
+          await call(`uploads/${upload}?path=${encodeURIComponent(x.path)}`, { method: "PUT", body: x.file });
+          start.textContent = `Sending, ${todo.length} left`;
+        }
+      }));
+    }
+    start.textContent = "Starting";
+    const { id } = await (await post("jobs", { upload, project, options })).json();
+    $("new-dialog").close();
+    await refresh(); select(id);
+  } catch (e) { show($("new-error"), e.message); }
+  start.disabled = false; start.textContent = "Start job";
+};
+$("budget-form").onsubmit = async e => {
+  e.preventDefault();
+  try { await post("budget", e.target.memory.value); $("budget-dialog").close(); refresh(); } catch (e) { show($("budget-error"), e.message); }
+};
+async function login(token) { await post("login", token); $("login-dialog").close(); await refresh(); }
+$("login-form").onsubmit = async e => {
+  e.preventDefault();
+  try { await login(e.target.token.value.trim()); } catch (e) { show($("login-error"), e.message); }
+};
+
+(async () => {
+  const token = location.hash.slice(1);
+  if (token) { history.replaceState(null, "", "/"); await login(token).catch(e => { signIn(); show($("login-error"), e.message); }); }
+  for (;;) {
+    if (!document.hidden && !$("login-dialog").open) await refresh();
+    await new Promise(r => setTimeout(r, 2000));
+  }
+})();
+</script>
+</html>

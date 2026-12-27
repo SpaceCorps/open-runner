@@ -1,0 +1,453 @@
+//! What a job is, how one is started, and what the box says about the ones it has.
+
+use std::path::{Component, Path};
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+
+use crate::config::{Config, Priority, parse_duration, parse_mb};
+use crate::remote::{self, Host, quote};
+use crate::upload::{self, Sent};
+
+/// What the person asked for, on the command line or in the web page. Whatever is missing comes from the settings.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Options {
+    pub cpu: Option<f64>,
+    pub mem: Option<String>,
+    pub disk: Option<String>,
+    pub timeout: Option<String>,
+    pub image: Option<String>,
+    pub priority: Option<Priority>,
+    pub out: Vec<String>,
+    pub cache: Vec<String>,
+    pub env: Vec<String>,
+    pub git: bool,
+    pub command: Vec<String>,
+}
+
+/// A job with every setting filled in and checked.
+pub struct Spec {
+    pub cpu: f64,
+    pub mem_mb: u64,
+    pub disk_mb: u64,
+    pub timeout: u64,
+    pub image: String,
+    pub priority: Priority,
+    pub outs: Vec<String>,
+    /// Paths inside the container.
+    pub caches: Vec<String>,
+    /// The text of Docker's --env-file.
+    pub env: String,
+    pub git: bool,
+    pub command: Vec<String>,
+}
+
+impl Spec {
+    pub fn new(options: Options, config: &Config) -> Result<Self> {
+        let or = |a: &Option<String>, b: &Option<String>, c: &str| {
+            a.clone().or_else(|| b.clone()).unwrap_or_else(|| c.into())
+        };
+        let list = |a: Vec<String>, b: &Vec<String>| if a.is_empty() { b.clone() } else { a };
+        let cpu = options.cpu.or(config.cpu).unwrap_or(4.0);
+        ensure!(cpu.is_finite() && cpu >= 0.1, "a job needs at least 0.1 CPU");
+        let image = or(&options.image, &config.image, "debian:stable-slim");
+        let ok = !image.is_empty() && !image.starts_with('-') && !image.contains(char::is_whitespace);
+        ensure!(ok, "'{image}' is not an image name");
+        ensure!(
+            options.command.iter().any(|a| !a.trim().is_empty()),
+            "there is no command to run"
+        );
+        let outs = list(options.out, &config.out);
+        for o in &outs {
+            check_out(o)?;
+        }
+        let caches = list(options.cache, &config.cache);
+        Ok(Self {
+            cpu,
+            mem_mb: parse_mb(&or(&options.mem, &config.mem, "8G"))?,
+            disk_mb: parse_mb(&or(&options.disk, &config.disk, "40G"))?,
+            timeout: parse_duration(&or(&options.timeout, &config.timeout, "2h"))?,
+            image,
+            priority: options.priority.or(config.priority).unwrap_or(Priority::Normal),
+            outs,
+            caches: caches.iter().map(|c| cache_path(c)).collect::<Result<_>>()?,
+            env: env_file(config.env.iter().chain(&options.env))?,
+            git: options.git,
+            command: options.command,
+        })
+    }
+}
+
+/// Sends the folder and starts the job. Returns its id.
+pub fn submit(host: &Host, spec: &Spec, folder: &Path, project: &str) -> Result<(String, Sent)> {
+    let id = new_id();
+    let title = spec.command.join(" ").replace(['\n', '\t', '\r'], " ");
+    let mut docker: Vec<String> = ["docker", "run", "--init", "--name"].map(String::from).into();
+    docker.push(format!("open-runner-{id}"));
+    docker.extend([
+        "--label=open-runner=1".into(),
+        format!("--cpus={}", spec.cpu),
+        format!("--cpu-shares={}", spec.priority.cpu_shares()),
+        format!("--memory={}m", spec.mem_mb),
+        format!("--memory-swap={}m", spec.mem_mb),
+        "--pids-limit=8192".into(),
+        // The sent files belong to the ssh user, so the command needs root inside the container, whatever the image says.
+        "--user=0".into(),
+        "--env-file=env".into(),
+        "--workdir=/work".into(),
+    ]);
+    let mut script = String::from("cd \"$(dirname \"$0\")\" || exit 125\nexec");
+    for a in &docker {
+        script.push(' ');
+        script.push_str(&quote(a));
+    }
+    script.push_str(" -v \"$PWD/work:/work\"");
+    for path in &spec.caches {
+        script.push_str(&format!(
+            " -v {}",
+            quote(&format!("{}:{path}", cache_volume(project, path)))
+        ));
+    }
+    script.push(' ');
+    script.push_str(&quote(&spec.image));
+    if let [one] = spec.command.as_slice() {
+        script.push_str(&format!(" sh -c {}", quote(one)));
+    } else {
+        for a in &spec.command {
+            script.push(' ');
+            script.push_str(&quote(a));
+        }
+    }
+    script.push('\n');
+
+    let meta = format!(
+        "ID={id}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nTITLE={}\n",
+        spec.priority.rank(),
+        spec.cpu,
+        spec.mem_mb,
+        spec.disk_mb,
+        spec.timeout,
+        quote(&spec.image),
+        quote(project),
+        quote(&title),
+    );
+
+    let sent = upload::send(
+        host,
+        &id,
+        folder,
+        spec.git,
+        &[
+            ("meta", &meta),
+            ("run.sh", &script),
+            ("env", &spec.env),
+            ("outs", &spec.outs.iter().map(|o| format!("{o}\n")).collect::<String>()),
+            ("supervise.sh", remote::SUPERVISE),
+        ],
+    )?;
+    host.start(&id)?;
+    Ok((id, sent))
+}
+
+/// A job as the box describes it. Times are in Unix seconds.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Job {
+    pub id: String,
+    pub state: String,
+    pub exit: Option<i32>,
+    pub started: Option<u64>,
+    pub ended: Option<u64>,
+    pub cpu: f64,
+    pub mem_mb: u64,
+    pub disk_mb: u64,
+    pub timeout: u64,
+    pub priority: String,
+    pub image: String,
+    pub project: String,
+    pub command: String,
+}
+
+impl Job {
+    fn parse(line: &str) -> Option<Self> {
+        let f: Vec<&str> = line.splitn(13, '\t').collect();
+        let [
+            id,
+            state,
+            exit,
+            started,
+            ended,
+            cpu,
+            mem,
+            disk,
+            timeout,
+            priority,
+            image,
+            project,
+            command,
+        ] = f[..]
+        else {
+            return None;
+        };
+        Some(Self {
+            id: id.into(),
+            state: state.into(),
+            exit: exit.parse().ok(),
+            started: started.parse().ok(),
+            ended: ended.parse().ok(),
+            cpu: cpu.parse().ok()?,
+            mem_mb: mem.parse().ok()?,
+            disk_mb: disk.parse().ok()?,
+            timeout: timeout.parse().ok()?,
+            priority: match priority {
+                "0" => "low",
+                "2" => "high",
+                _ => "normal",
+            }
+            .into(),
+            image: image.into(),
+            project: project.into(),
+            command: command.into(),
+        })
+    }
+}
+
+/// The box itself. The memory of queued jobs is not in `jobs_mb`.
+#[derive(Debug, Default, Serialize)]
+pub struct Machine {
+    pub name: String,
+    pub now: u64,
+    pub threads: u64,
+    pub load: f64,
+    pub mem_mb: u64,
+    pub mem_free_mb: u64,
+    pub disk_mb: u64,
+    pub disk_free_mb: u64,
+    pub budget_mb: u64,
+    pub jobs_mb: u64,
+}
+
+#[derive(Serialize)]
+pub struct Overview {
+    #[serde(rename = "box")]
+    pub machine: Machine,
+    /// Oldest first.
+    pub jobs: Vec<Job>,
+}
+
+pub fn overview(host: &Host) -> Result<Overview> {
+    Ok(parse_overview(&host.ctl(&["overview"])?))
+}
+
+fn parse_overview(text: &str) -> Overview {
+    let (head, rows) = text.split_once("\n\n").unwrap_or((text, ""));
+    let jobs: Vec<Job> = rows.lines().filter_map(Job::parse).collect();
+    let mut m = Machine::default();
+    for (key, value) in head.lines().filter_map(|l| l.split_once(' ')) {
+        let n = value.parse().unwrap_or(0);
+        match key {
+            "name" => m.name = value.into(),
+            "now" => m.now = n,
+            "threads" => m.threads = n,
+            "load" => m.load = value.parse().unwrap_or(0.0),
+            "mem_mb" => m.mem_mb = n,
+            "mem_free_mb" => m.mem_free_mb = n,
+            "disk_mb" => m.disk_mb = n,
+            "disk_free_mb" => m.disk_free_mb = n,
+            "budget_mb" => m.budget_mb = n,
+            _ => {}
+        }
+    }
+    m.jobs_mb = jobs.iter().filter(|j| j.state == "running").map(|j| j.mem_mb).sum();
+    Overview { machine: m, jobs }
+}
+
+pub struct Status {
+    pub id: String,
+    pub state: String,
+    pub exit: Option<i32>,
+}
+
+pub fn status(host: &Host, id: &str) -> Result<Status> {
+    let line = host.ctl(&["status", id])?;
+    let mut f = line.trim_end().split('\t').map(String::from);
+    match (f.next(), f.next(), f.next()) {
+        (Some(id), Some(state), Some(exit)) => Ok(Status {
+            id,
+            state,
+            exit: exit.parse().ok(),
+        }),
+        _ => bail!("the box gave an answer that makes no sense: {line:?}"),
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct ResultFile {
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// The files that the job's --out brought back to the box's results folder (at most 1000).
+pub fn result_files(host: &Host, id: &str) -> Result<Vec<ResultFile>> {
+    let text = host.ctl(&["files", id])?;
+    let file = |l: &str| {
+        l.split_once('\t').and_then(|(b, p)| {
+            Some(ResultFile {
+                path: p.into(),
+                bytes: b.parse().ok()?,
+            })
+        })
+    };
+    Ok(text.lines().filter_map(file).collect())
+}
+
+/// Ids are used in file names and patterns on the box.
+pub fn check_id(id: &str) -> Result<()> {
+    let ok = !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    ensure!(ok, "'{id}' is not a job id");
+    Ok(())
+}
+
+pub fn check_out(path: &str) -> Result<()> {
+    let ok = !path.is_empty()
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    ensure!(ok && !path.contains('\n'), "'{path}' must be a path inside the folder");
+    Ok(())
+}
+
+fn cache_path(c: &str) -> Result<String> {
+    ensure!(
+        !c.is_empty() && !c.contains(':') && !c.split('/').any(|p| p == ".."),
+        "'{c}' is not a usable cache folder"
+    );
+    let path = if c.starts_with('/') {
+        c.to_string()
+    } else {
+        format!("/work/{}", c.trim_start_matches("./"))
+    };
+    let path = path.trim_end_matches('/').to_string();
+    ensure!(
+        !path.is_empty() && path != "/work" && path != "/work/.",
+        "the whole folder can't be a cache"
+    );
+    Ok(path)
+}
+
+fn cache_volume(project: &str, path: &str) -> String {
+    let safe: String = path
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    // FNV-1a of the path keeps two paths apart that read the same once cleaned.
+    let hash = path.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    format!(
+        "open-runner-cache-{project}-{}-{:08x}",
+        safe.trim_matches('_'),
+        hash as u32
+    )
+}
+
+/// A name that is safe in the name of a Docker volume.
+pub fn project_name(name: &str) -> String {
+    let name = name.to_lowercase();
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let safe = safe.trim_matches('-');
+    if safe.is_empty() { "folder".into() } else { safe.into() }
+}
+
+fn new_id() -> String {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+    let random = RandomState::new().build_hasher().finish() as u16;
+    format!("{}-{random:04x}", jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S"))
+}
+
+fn env_file<'a>(vars: impl Iterator<Item = &'a String>) -> Result<String> {
+    let mut out = String::new();
+    for v in vars {
+        let (key, value) = match v.split_once('=') {
+            Some((k, val)) => (k, val.to_string()),
+            None => (
+                v.as_str(),
+                std::env::var(v).with_context(|| format!("--env {v}: it is not set here"))?,
+            ),
+        };
+        let ok = !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        ensure!(ok, "'{key}' is not a variable name");
+        ensure!(
+            !value.contains(['\n', '\r']),
+            "the value of {key} has a line break, which can't be sent"
+        );
+        out.push_str(&format!("{key}={value}\n"));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn results_must_be_inside_the_folder() {
+        assert!(check_out("dist/app").is_ok());
+        for bad in ["", "/etc", "../x", "a/../../b"] {
+            assert!(check_out(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cache_paths() {
+        assert_eq!(cache_path("target/").unwrap(), "/work/target");
+        assert_eq!(
+            cache_path("/usr/local/cargo/registry").unwrap(),
+            "/usr/local/cargo/registry"
+        );
+        for bad in ["", ".", "/", "/work", "a:b", "../x"] {
+            assert!(cache_path(bad).is_err(), "{bad}");
+        }
+        assert_ne!(cache_volume("p", "/a/b"), cache_volume("p", "/a_b"));
+    }
+
+    #[test]
+    fn env_values() {
+        assert_eq!(env_file([&"A=b=c d".to_string()].into_iter()).unwrap(), "A=b=c d\n");
+        assert!(env_file([&"A=x\ny".to_string()].into_iter()).is_err());
+        assert!(env_file([&"A B=x".to_string()].into_iter()).is_err());
+    }
+
+    #[test]
+    fn overview_of_the_box() {
+        let o = parse_overview(
+            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\tx\n",
+        );
+        assert_eq!(
+            (o.machine.name.as_str(), o.machine.load, o.machine.jobs_mb),
+            ("box", 1.5, 300)
+        );
+        assert_eq!(
+            (o.jobs[0].exit, o.jobs[0].started, o.jobs[0].priority.as_str()),
+            (None, Some(5), "high")
+        );
+        assert_eq!(o.jobs[0].command, "echo a\tb");
+        assert_eq!((o.jobs[1].exit, o.jobs[1].ended), (Some(7), Some(9)));
+        assert!(parse_overview("name box\n\n").jobs.is_empty());
+    }
+
+    #[test]
+    fn a_job_needs_a_command() {
+        let options = Options {
+            command: vec![" ".into()],
+            ..Options::default()
+        };
+        assert!(Spec::new(options, &Config::default()).is_err());
+    }
+}

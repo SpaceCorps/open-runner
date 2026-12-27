@@ -1,0 +1,329 @@
+//! Open Runner: run commands on your own machine. A folder is sent over ssh, the command runs there in a container with
+//! CPU, memory, disk and time limits, and its log and results come back. The machine ("the box") needs only ssh and Docker.
+
+mod config;
+mod jobs;
+mod remote;
+mod upload;
+mod web;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Context, Result, bail};
+use clap::{Args, Parser, Subcommand};
+
+use config::{Config, Priority, parse_mb};
+use jobs::{Options, Spec, check_id, check_out};
+use remote::Host;
+
+#[derive(Parser)]
+#[command(version, about)]
+struct Cli {
+    /// The box as ssh knows it (user@host), or "local" for this machine
+    #[arg(long, global = true, env = "OPEN_RUNNER_HOST")]
+    host: Option<String>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Send this folder and run a command on it
+    Run(RunArgs),
+    /// List the jobs on the box
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show how busy the box is
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show a job's log
+    Logs {
+        /// A job id, a unique part of one, or "last"
+        #[arg(default_value = "last")]
+        id: String,
+        /// Keep following until the job ends
+        #[arg(short, long)]
+        follow: bool,
+    },
+    /// Stop a job
+    Cancel { id: String },
+    /// List the result files of a job
+    Files { id: String },
+    /// Copy files out of a job into open-runner-out/<id>/ (all its results when no path is given)
+    Fetch { id: String, paths: Vec<String> },
+    /// Delete every job that has ended
+    Clean,
+    /// Show or set the memory all jobs together may use, for example 24G
+    Budget { memory: Option<String> },
+    /// Check that the box is ready
+    Check,
+    /// Serve the web page
+    Web {
+        /// Address to listen on. Whoever can reach it and has the token can run commands on the box
+        #[arg(long, default_value = "127.0.0.1:7878")]
+        listen: SocketAddr,
+        /// Token to sign in with; a new one is made at each start when it is not set
+        #[arg(long, env = "OPEN_RUNNER_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct RunArgs {
+    /// CPU threads the job may use
+    #[arg(long)]
+    cpu: Option<f64>,
+    /// Memory limit, for example 16G
+    #[arg(long)]
+    mem: Option<String>,
+    /// Disk limit for the job's folder, log and container (caches are not counted), for example 40G
+    #[arg(long)]
+    disk: Option<String>,
+    /// Time limit, for example 90m or 2h
+    #[arg(long)]
+    timeout: Option<String>,
+    /// Container image
+    #[arg(long)]
+    image: Option<String>,
+    /// Who goes first when the box is busy
+    #[arg(long, value_enum)]
+    priority: Option<Priority>,
+    /// File or folder to bring back when the job ends (repeatable)
+    #[arg(long)]
+    out: Vec<String>,
+    /// Folder kept between this project's jobs, for example target (repeatable)
+    #[arg(long)]
+    cache: Vec<String>,
+    /// Environment variable, KEY=VALUE, or KEY to pass on its value here (repeatable)
+    #[arg(short, long)]
+    env: Vec<String>,
+    /// Send .git as well
+    #[arg(long)]
+    git: bool,
+    /// Start the job and return at once
+    #[arg(short, long)]
+    detach: bool,
+    /// The command; a single quoted argument is run by sh
+    #[arg(last = true, required = true)]
+    command: Vec<String>,
+}
+
+fn main() -> ExitCode {
+    match real_main() {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("open-runner: {e:#}");
+            ExitCode::from(125)
+        }
+    }
+}
+
+fn real_main() -> Result<u8> {
+    let cli = Cli::parse();
+    let cwd = std::env::current_dir()?;
+    let config = Config::load(&cwd)?;
+    let host = Host::new(cli.host.as_deref().or(config.host.as_deref()).context(
+        "no box is set: use --host user@box, OPEN_RUNNER_HOST, or host = \"user@box\" in ~/.config/open-runner/config.toml",
+    )?)?;
+    match cli.command {
+        Command::Run(args) => return run(&host, &config, args),
+        Command::List { json } => list(&host, json)?,
+        Command::Status { json } => status(&host, json)?,
+        Command::Logs { id, follow } => {
+            check_id(&id)?;
+            if follow {
+                return follow_job(&host, &id, &[]);
+            }
+            host.ctl_inherit(&["logs", &id])?;
+        }
+        Command::Cancel { id } => {
+            check_id(&id)?;
+            host.ctl_inherit(&["cancel", &id])?;
+        }
+        Command::Files { id } => {
+            check_id(&id)?;
+            for f in jobs::result_files(&host, &id)? {
+                println!("{:>12}  {}", f.bytes, f.path);
+            }
+        }
+        Command::Fetch { id, paths } => {
+            check_id(&id)?;
+            for p in &paths {
+                check_out(p)?;
+            }
+            fetch(&host, &jobs::status(&host, &id)?.id, &paths)?;
+        }
+        Command::Clean => host.ctl_inherit(&["clean"])?,
+        Command::Budget { memory } => {
+            let mb = match memory {
+                Some(m) => host.ctl(&["budget", &parse_mb(&m)?.to_string()])?,
+                None => host.ctl(&["budget"])?,
+            };
+            println!("Jobs may use {} MB of memory in total.", mb.trim());
+        }
+        Command::Check => {
+            host.ctl_inherit(&["check"]).context("the box is not ready")?;
+            println!("The box is ready.");
+        }
+        Command::Web { listen, token } => web::serve(host, listen, token)?,
+    }
+    Ok(0)
+}
+
+fn run(host: &Host, config: &Config, args: RunArgs) -> Result<u8> {
+    // KEY alone means its value on this computer.
+    let env = args.env.into_iter().map(|v| {
+        if v.contains('=') {
+            return Ok(v);
+        }
+        let value = std::env::var(&v).with_context(|| format!("--env {v}: it is not set here"))?;
+        Ok(format!("{v}={value}"))
+    });
+    let options = Options {
+        cpu: args.cpu,
+        mem: args.mem,
+        disk: args.disk,
+        timeout: args.timeout,
+        image: args.image,
+        priority: args.priority,
+        out: args.out,
+        cache: args.cache,
+        env: env.collect::<Result<_>>()?,
+        git: args.git,
+        command: args.command,
+    };
+    let spec = Spec::new(options, config)?;
+    let cwd = std::env::current_dir()?;
+    let project = jobs::project_name(&cwd.file_name().unwrap_or_default().to_string_lossy());
+    let (id, sent) = jobs::submit(host, &spec, &cwd, &project)?;
+    eprintln!(
+        "open-runner: {id} ({} files, {:.1} MB sent)",
+        sent.files,
+        sent.bytes as f64 / 1e6
+    );
+    if args.detach {
+        println!("{id}");
+        return Ok(0);
+    }
+    follow_job(host, &id, &spec.outs)
+}
+
+fn follow_job(host: &Host, id: &str, outs: &[String]) -> Result<u8> {
+    let shown = id.to_string();
+    ctrlc::set_handler(move || {
+        eprintln!("\nopen-runner: the job goes on without you.");
+        eprintln!("  follow: open-runner logs -f {shown}\n  stop:   open-runner cancel {shown}");
+        std::process::exit(130);
+    })?;
+    if let Err(e) = host.ctl_inherit(&["follow", id]) {
+        eprintln!("open-runner: {e:#}");
+    }
+    let s = jobs::status(host, id).with_context(|| format!("lost sight of {id}; try: open-runner logs -f {id}"))?;
+    if s.state == "lost" {
+        bail!("{} was cut off, for example by a restart of the box", s.id);
+    }
+    let Some(code) = s.exit else {
+        bail!(
+            "{} is {} on the box; follow it with: open-runner logs -f {}",
+            s.id,
+            s.state,
+            s.id
+        );
+    };
+    if !outs.is_empty()
+        && !matches!(s.state.as_str(), "cancelled" | "rejected")
+        && let Err(e) = fetch(host, &s.id, outs)
+    {
+        // The job's own failure is the news then; a missing result of a job that worked is an error.
+        if code == 0 {
+            return Err(e);
+        }
+        eprintln!("open-runner: {e:#}");
+    }
+    if code == 0 {
+        eprintln!("open-runner: done")
+    } else {
+        eprintln!("open-runner: {} (exit code {code})", s.state)
+    }
+    Ok(u8::try_from(code).unwrap_or(1))
+}
+
+fn list(host: &Host, json: bool) -> Result<()> {
+    let o = jobs::overview(host)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&o.jobs)?);
+        return Ok(());
+    }
+    println!(
+        "{:<21} {:<13} {:>4} {:>7} {:>5} {:>8}  {:<20} COMMAND",
+        "ID", "STATE", "EXIT", "TIME", "CPU", "MEMORY", "PROJECT"
+    );
+    for j in &o.jobs {
+        let exit = j.exit.map_or("-".into(), |e| e.to_string());
+        let time = j.started.map_or("-".into(), |s| {
+            duration(j.ended.unwrap_or(o.machine.now).saturating_sub(s))
+        });
+        println!(
+            "{:<21} {:<13} {exit:>4} {time:>7} {:>5} {:>8}  {:<20} {}",
+            j.id,
+            j.state,
+            j.cpu,
+            format!("{} MB", j.mem_mb),
+            j.project,
+            j.command
+        );
+    }
+    Ok(())
+}
+
+fn status(host: &Host, json: bool) -> Result<()> {
+    let o = jobs::overview(host)?;
+    let m = &o.machine;
+    if json {
+        println!("{}", serde_json::to_string_pretty(m)?);
+        return Ok(());
+    }
+    let count = |s: &str| o.jobs.iter().filter(|j| j.state == s).count();
+    let gb = |mb: u64| mb as f64 / 1024.0;
+    println!("{}: {} running, {} waiting", m.name, count("running"), count("queued"));
+    println!("CPU     load {:.1} on {} threads", m.load, m.threads);
+    println!("Memory  {:.1} of {:.1} GB free", gb(m.mem_free_mb), gb(m.mem_mb));
+    println!(
+        "Jobs    {:.1} of {:.1} GB of their memory budget given out",
+        gb(m.jobs_mb),
+        gb(m.budget_mb)
+    );
+    println!("Disk    {:.1} of {:.1} GB free", gb(m.disk_free_mb), gb(m.disk_mb));
+    Ok(())
+}
+
+fn duration(s: u64) -> String {
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m{:02}s", s / 60, s % 60),
+        _ => format!("{}h{:02}m", s / 3600, s / 60 % 60),
+    }
+}
+
+fn fetch(host: &Host, id: &str, paths: &[String]) -> Result<()> {
+    let to = PathBuf::from("open-runner-out").join(id);
+    let mut args = if paths.is_empty() {
+        vec!["results", id]
+    } else {
+        vec!["fetch", id]
+    };
+    args.extend(paths.iter().map(String::as_str));
+    std::fs::create_dir_all(&to)?;
+    host.ctl_untar(&args, &to).with_context(|| match paths {
+        [] => "could not bring back the results".to_string(),
+        _ => format!("could not bring back {}", paths.join(", ")),
+    })?;
+    eprintln!("open-runner: results are in {}", to.display());
+    Ok(())
+}
