@@ -110,6 +110,36 @@ runners() {
     done
 }
 
+# What RustTaskManager's command line tool says about one machine, as one JSON object. Read only. The machine needs "rtm"
+# (see README). The three readings run side by side, as each takes half a second.
+tasks_probe='
+    rtm=$(command -v rtm) || rtm=$HOME/.cargo/bin/rtm
+    [ -x "$rtm" ] || { printf "{\"missing\":true,\"host\":\"%s\"}\n" "$(uname -n)"; exit 0; }
+    d=$(mktemp -d) || exit 1
+    trap "rm -rf \"$d\"" EXIT
+    "$rtm" status --json >"$d/status" & a=$!
+    "$rtm" list --json >"$d/processes" & b=$!
+    "$rtm" ports --json >"$d/ports" & c=$!
+    wait $a && wait $b && wait $c || exit 1
+    printf "{\"host\":\"%s\",\"status\":" "$(uname -n)"
+    cat "$d/status"
+    printf ",\"processes\":"
+    cat "$d/processes"
+    printf ",\"ports\":"
+    cat "$d/ports"
+    echo "}"
+'
+
+tasks() { # machine: "local" or a registered worker
+    if [ "$1" = local ]; then
+        sh -c "$tasks_probe" </dev/null
+        return
+    fi
+    [ -f "$root/workers/$1" ] || { echo "open-runner: there is no machine '$1'" >&2; exit 3; }
+    read -r address _ < "$root/workers/$1"
+    worker_ssh "$address" "$tasks_probe" </dev/null || { echo "open-runner: could not read the processes of $1" >&2; exit 5; }
+}
+
 cmd=$1
 shift
 case $cmd in
@@ -138,6 +168,7 @@ case $cmd in
             wipe "$dir"
         fi ;;
     runners) runners ;;
+    tasks) tasks "$1" ;;
     status)
         find_job "$1"
         printf '%s\t%s\t%s\n' "$found" "$(state "$dir")" "$(cat "$dir/exit" 2>/dev/null || echo -)" ;;

@@ -130,6 +130,7 @@ ok "result files, page and command line" "$(api "$at/api/jobs/$w/files") $("$run
 ok "web: one result" "$(api "$at/api/jobs/$w/file?path=out/a%20b")" hello
 ok "web: a link that leads out is refused" "$(code -b "$session" "$at/api/jobs/$w/file?path=out/l")" 400
 ok "web: all results" "$(api "$at/api/jobs/$w/results.tar" | tar -tf - | grep -c 'a b')" 1
+ok "web: task manager, with rtm or without" "$(api "$at/api/tasks/local" | grep -c '"host":') $(code -b "$session" $at/api/tasks/nope) $(code -b "$session" $at/api/tasks/..%2Fx)" "1 400 400"
 kill "$web"; wait "$web" 2>/dev/null
 "$run" web --listen 127.0.0.1:7979 >/dev/null & web=$!
 for _ in $(seq 50); do curl -s -o /dev/null $at/ && break; sleep 0.1; done

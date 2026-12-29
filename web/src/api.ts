@@ -41,6 +41,8 @@ export interface Worker {
 }
 
 export interface Box {
+  /** The box's own host name. */
+  name: string;
   workers: Worker[];
   now: number;
   load: number;
@@ -146,6 +148,51 @@ export interface ActionsReport {
   errors: string[];
 }
 
+/** What `rtm` of RustTaskManager says, see its crates/rtm-cli/src/json.rs. Sizes are bytes, rates bytes per second, and
+ * what the system denies is null. */
+export interface TaskProcess {
+  pid: number;
+  parent: number;
+  name: string;
+  command: string;
+  user: string;
+  state: string;
+  threads: number;
+  cpu_percent: number | null;
+  memory: number | null;
+  read_rate: number | null;
+  write_rate: number | null;
+}
+
+export interface TaskPort {
+  protocol: string;
+  local: string;
+  remote: string | null;
+  /** Empty for UDP. */
+  state: string;
+  pid: number | null;
+  name: string;
+}
+
+export interface TaskStatus {
+  cpu_percent: number;
+  cores_percent: number[];
+  memory: { total: number; used: number; swap_total: number; swap_used: number };
+  disks: { name: string; read_rate: number; write_rate: number }[];
+  networks: { name: string; receive_rate: number; send_rate: number }[];
+  volumes: { mount: string; total: number; free: number }[];
+}
+
+export type Tasks =
+  | { missing: true; host: string }
+  | {
+      missing?: false;
+      host: string;
+      status: TaskStatus;
+      processes: TaskProcess[];
+      ports: TaskPort[];
+    };
+
 /** There is no session, or it has ended. */
 export class SignedOut extends Error {}
 
@@ -172,6 +219,7 @@ export const api = {
   logout: () => post("logout"),
   overview: () => get<Overview>("overview"),
   actions: () => get<ActionsReport>("actions"),
+  tasks: (machine: string) => get<Tasks>(`tasks/${part(machine)}`),
   repos: () => get<{ repos: Repo[]; docker: DockerUse[] }>("repos"),
   addRepo: (url: string, name: string, disk: string) =>
     post<{ name: string }>("repos", { url, name, disk }),

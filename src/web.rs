@@ -147,6 +147,13 @@ impl App {
                     }
                 })
             }
+            (Method::Get, ["api", "tasks", machine]) => {
+                ensure!(jobs::project_name(machine) == *machine, "'{machine}' is not a machine");
+                Ok(Response::from_data(self.host.ctl_bytes(&["tasks", machine])?)
+                    .with_header(header("Content-Type", "application/json"))
+                    .with_header(header("Cache-Control", "no-store"))
+                    .boxed())
+            }
             // The GitHub jobs that wait for this box.
             (Method::Get, ["api", "actions"]) => {
                 let mut report = self.actions.report()?;
