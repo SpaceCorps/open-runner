@@ -17,7 +17,7 @@ pub struct Login {
 impl Login {
     pub fn new(username: &str, password: &str) -> Result<Self> {
         ensure!(!username.trim().is_empty(), "the username is empty");
-        ensure!(password.chars().count() >= 8, "the password needs 8 or more characters");
+        ensure!(password.chars().count() >= 4, "the password needs 4 or more characters");
         let mut salt = [0u8; 16];
         getrandom::fill(&mut salt).map_err(|e| anyhow!("no random numbers: {e}"))?;
         let salt = SaltString::encode_b64(&salt).map_err(|e| anyhow!("{e}"))?;
@@ -88,6 +88,6 @@ mod tests {
         assert!(l.fits("ada", "correct horse"));
         assert!(!l.fits("ada", "correct horsf") && !l.fits("bob", "correct horse"));
         assert!(!toml::to_string(&l).unwrap().contains("correct"));
-        assert!(Login::new("ada", "short").is_err());
+        assert!(Login::new("ada", "abc").is_err() && Login::new("ada", "abcd").is_ok());
     }
 }
