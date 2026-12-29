@@ -205,8 +205,10 @@ HTTP: don't put it on the open internet.
 
 ## GitHub Actions
 
-The web page and `open-runner actions` (`--json` for scripts) show what GitHub Actions is doing: every queued and running
-job, and those of each repository's 10 newest runs, with the branch, runner, waiting time and running time. It only reads.
+The jobs table of the web page shows the GitHub Actions jobs that are queued for this machine: those of the listed
+repositories that ask for labels its runners have (`self-hosted`, `Linux`, the processor, the machine's name) and whose
+owner has a runner on it. `open-runner actions` (`--json` for scripts) shows every queued and running job, and those of
+each repository's 10 newest runs, with the branch, runner, waiting time and running time. Both only read.
 
 1. List the repositories in `~/.config/open-runner/config.toml`, above any `[table]`:
 
@@ -219,11 +221,12 @@ job, and those of each repository's 10 newest runs, with the branch, runner, wai
    `OPEN_RUNNER_GITHUB_TOKEN`.
 
 Do this on the computer that serves the page or runs the command. It needs `curl`. The token never reaches the browser.
-GitHub is asked at most once a minute. One token covers the repositories of one owner.
+GitHub is asked at most once a minute, and less often with so many repositories and runs that this would take more than
+half of the hourly call limit. One fine-grained token covers the repositories of one owner.
 
 ### GitHub runners on the box
 
-If [self-hosted runners](https://docs.github.com/actions/hosting-your-own-runners) are services on the box, the start page
+If [self-hosted runners](https://docs.github.com/actions/hosting-your-own-runners) are services on the box, the jobs table
 lists their jobs of the last week too. No token is needed: they come from the system log, which the user must be able to read
 (group `adm` or `systemd-journal`). That log lacks the repository. To show it, with a link to the full log on GitHub, save this
 as a script and name it in the runner's `.env` as `ACTIONS_RUNNER_HOOK_JOB_STARTED=/path/to/job-started.sh`:

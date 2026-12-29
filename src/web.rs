@@ -20,7 +20,7 @@ use serde_json::json;
 use tempfile::TempDir;
 use tiny_http::{Header, Method, Request, Response, ResponseBox, Server, StatusCode};
 
-use crate::actions::Watcher;
+use crate::actions::{self, Watcher};
 use crate::config::{Config, parse_budget, parse_mb};
 use crate::jobs::{self, Options, Source, Spec, check_id, check_out};
 use crate::login::Login;
@@ -58,7 +58,7 @@ pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
         sessions: Sessions::new(settings.join("sessions.toml")),
         misses: Mutex::default(),
         uploads: Mutex::default(),
-        actions: Watcher::default(),
+        actions: Watcher::open_runs(),
     };
     println!("Open Runner for {}: http://{listen}/", app.host.name());
     std::thread::scope(|s| {
@@ -146,7 +146,17 @@ impl App {
                     }
                 })
             }
-            (Method::Get, ["api", "actions"]) => Ok(json(200, &serde_json::to_value(self.actions.report()?)?)),
+            // The GitHub jobs that wait for this box.
+            (Method::Get, ["api", "actions"]) => {
+                let mut report = self.actions.report()?;
+                // Reading the runners reads the system log, so only when there is something to sort out.
+                if report.jobs.iter().any(|j| j.state == "queued") {
+                    report.jobs = actions::waiting_for(report.jobs, &runners::read(&self.host)?);
+                } else {
+                    report.jobs.clear();
+                }
+                Ok(json(200, &serde_json::to_value(report)?))
+            }
             (Method::Post, ["api", "uploads"]) => {
                 let id = random()?;
                 let mut uploads = self.uploads.lock().expect(LOCK);

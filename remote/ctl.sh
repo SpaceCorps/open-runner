@@ -78,10 +78,18 @@ quiet_git() { GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o Str
 # Without the right to read that log (group adm or systemd-journal) there are no jobs.
 runners() {
     command -v journalctl >/dev/null || return 0
-    systemctl list-units --all --plain --no-legend 'actions.runner.*' 2>/dev/null | while read -r unit _ active _; do
+    # What a queued job of GitHub Actions must ask for to run here.
+    printf 'box\t%s\t%s\n' "$(uname -n)" "$(uname -m)"
+    # Also the stopped ones that are not loaded: a runner that waits to be started still takes jobs, and has old ones.
+    {
+        systemctl list-units --all --plain --no-legend 'actions.runner.*' 2>/dev/null | awk '{ print $1, $3 }'
+        systemctl list-unit-files --no-legend 'actions.runner.*' 2>/dev/null | awk '{ print $1, "inactive" }'
+    } | awk '$1 ~ /[.]service$/ && $1 !~ /@/ && !seen[$1]++' | while read -r unit active; do
         name=${unit%.service}
+        scope=${name#actions.runner.}
+        scope=${scope%.*}
         name=${name##*.}
-        printf 'runner\t%s\t%s\n' "$name" "$active"
+        printf 'runner\t%s\t%s\t%s\n' "$name" "$active" "$scope"
         {
             journalctl -q -u "$unit" --since=-7days -o short-unix --no-pager --grep='Z: (Running job: |Job .* completed with result: )'
             journalctl -q -t open-runner-ci --since=-7days -o short-unix --no-pager --grep="^$name \\| "

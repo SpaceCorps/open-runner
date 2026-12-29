@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTheme } from "@spacecorps/components/theme";
 import { AppShell, Button, Callout, IconButton } from "@spacecorps/components/ui";
-import { FolderGit2, ListVideo, LogOut, Moon, Plus, Sun, Workflow } from "lucide-react";
+import { FolderGit2, ListVideo, LogOut, Moon, Plus, Sun } from "lucide-react";
 
-import { Actions } from "./Actions.tsx";
-import { api, SignedOut, type Overview } from "./api.ts";
+import { api, SignedOut, type ActionsReport, type Overview } from "./api.ts";
 import { isActive } from "./format.ts";
 import { allJobs } from "./rows.ts";
 import { JobPage } from "./JobPage.tsx";
@@ -30,6 +29,8 @@ export function App() {
   const [signedIn, setSignedIn] = useState<boolean>();
   const [overview, setOverview] = useState<Overview>();
   const [trouble, setTrouble] = useState("");
+  const [github, setGithub] = useState<ActionsReport>();
+  const [githubTrouble, setGithubTrouble] = useState("");
   /** The repository to start a job on, "" for none chosen yet. */
   const [starting, setStarting] = useState<string>();
 
@@ -65,12 +66,39 @@ export function App() {
     };
   }, [signedIn, refresh]);
 
+  // Apart from the rest, as GitHub can take a while. The server asks it at most once a minute.
+  useEffect(() => {
+    if (!signedIn) return;
+    let timer = 0;
+    let over = false;
+    const look = async () => {
+      if (!document.hidden) {
+        try {
+          const found = await api.actions();
+          if (!over) {
+            setGithub(found);
+            setGithubTrouble(found.errors.join("; "));
+          }
+        } catch (e) {
+          if (!over && !(e instanceof SignedOut)) setGithubTrouble(text(e));
+        }
+      }
+      if (!over) timer = window.setTimeout(() => void look(), 10_000);
+    };
+    void look();
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  }, [signedIn]);
+
   if (signedIn === undefined) return null;
   if (!signedIn) return <Login done={() => setSignedIn(true)} />;
 
   const id = /^#\/jobs\/([\w-]+)$/.exec(hash)?.[1];
-  const page = hash === "#/repos" ? "repos" : hash === "#/actions" ? "actions" : "jobs";
-  const active = overview && allJobs(overview).filter((j) => isActive(j.state)).length;
+  const page = hash === "#/repos" ? "repos" : "jobs";
+  const rows = overview && allJobs(overview, github?.jobs);
+  const active = rows?.filter((j) => isActive(j.state)).length;
   const signOut = async () => {
     await api.logout().catch(() => undefined);
     setOverview(undefined);
@@ -93,13 +121,6 @@ export function App() {
                 href: "#/",
                 active: page === "jobs",
                 badge: active || undefined,
-              },
-              {
-                id: "actions",
-                label: "GitHub Actions",
-                icon: <Workflow />,
-                href: "#/actions",
-                active: page === "actions",
               },
               {
                 id: "repos",
@@ -133,13 +154,7 @@ export function App() {
             </div>
           );
         }}
-        title={
-          page === "repos"
-            ? "Repositories"
-            : page === "actions"
-              ? "GitHub Actions"
-              : (overview?.host ?? "Jobs")
-        }
+        title={page === "repos" ? "Repositories" : (overview?.host ?? "Jobs")}
         headerActions={
           <Button size="sm" onClick={() => setStarting("")}>
             <Plus />
@@ -154,14 +169,12 @@ export function App() {
           ) : null
         }
       >
-        {page === "actions" ? (
-          <Actions />
-        ) : !overview ? null : id ? (
+        {!overview || !rows ? null : id ? (
           <JobPage key={id} id={id} overview={overview} refresh={refresh} />
         ) : page === "repos" ? (
           <Repos box={overview.box} startJob={setStarting} />
         ) : (
-          <Jobs overview={overview} refresh={refresh} />
+          <Jobs overview={overview} rows={rows} trouble={githubTrouble} refresh={refresh} />
         )}
       </AppShell>
       {starting === undefined ? null : (
