@@ -29,9 +29,9 @@ list() {
         [ -f "$d/meta" ] || continue
         (
             . "$d/meta"
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
                 "$(cat "$d/started" 2>/dev/null)" "$(cat "$d/ended" 2>/dev/null)" "$CPU" "$MEM_MB" "$DISK_MB" "$TIMEOUT" "$PRIORITY" \
-                "$IMAGE" "$PROJECT" "$COMMIT" "$TITLE"
+                "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$TITLE"
         )
     done
 }
@@ -76,7 +76,9 @@ cmd=$1
 shift
 case $cmd in
     list) list ;;
-    overview) box; echo; list ;;
+    worker-add) register "$@" ;;
+    worker-remove) unregister "$1" ;;
+    overview) refresh_workers; box; workers; echo; list ;;
     box) box ;;
     status)
         find_job "$1"
@@ -87,23 +89,48 @@ case $cmd in
         while :; do
             s=$(state "$dir")
             case $s in queued | starting) ;; *) break ;; esac
-            [ -n "$told" ] || { [ "$s" = queued ] && sleep 1 && [ "$(state "$dir")" = queued ] && told=1 && echo "open-runner: waiting for free memory" >&2; }
+            [ -n "$told" ] || { [ "$s" = queued ] && sleep 1 && [ "$(state "$dir")" = queued ] && told=1 && echo "open-runner: waiting for a compatible worker with free capacity" >&2; }
             sleep 0.3
         done
-        pid=$(cut -d' ' -f1 "$dir/pid" 2>/dev/null || echo 1)
-        if [ "$s" = running ]; then tail -n +1 -f -s 0.2 --pid="$pid" "$dir/log"; else cat "$dir/log"; fi ;;
+        # PID 1 inside a container may leave zombies around after the job ends.
+        # Read exactly the bytes measured each time, then drain the final log.
+        pos=0
+        while [ "$(state "$dir")" = running ]; do
+            size=$(wc -c < "$dir/log") || exit 1
+            if [ "$size" -gt "$pos" ]; then
+                tail -c "+$((pos + 1))" "$dir/log" | head -c "$((size - pos))" || exit 1
+                pos=$size
+            fi
+            sleep 0.2
+        done
+        tail -c "+$((pos + 1))" "$dir/log" ;;
     logs) find_job "$1"; cat "$dir/log" ;;
     cancel)
         find_job "$1"
         s=$(state "$dir")
         case $s in
             queued | running) : > "$dir/cancel"; echo "cancelling $found" ;;
-            lost) docker rm -f "open-runner-$found" >/dev/null 2>&1; echo "$found was cut off earlier; its container is removed" ;;
+            lost)
+                if [ -s "$dir/address" ]; then
+                    worker_ssh "$(cat "$dir/address")" "sh \"\$HOME/.open-runner-worker/jobs/$found/ctl.sh\" cancel '$found'" </dev/null
+                    exit $?
+                fi
+                docker rm -f "open-runner-$found" >/dev/null 2>&1; echo "$found was cut off earlier; its container is removed" ;;
             *) echo "$found has already ended ($s)" ;;
         esac ;;
     fetch)
         find_job "$1"
         shift
+        if [ -s "$dir/address" ]; then
+            # Explicit paths may be outside --out. Ask the worker to perform
+            # the same path validation against the actual working directory.
+            args=
+            for p in "$@"; do
+                args="$args '$(printf '%s' "$p" | sed "s/'/'\\\\''/g")'"
+            done
+            worker_ssh "$(cat "$dir/address")" "sh \"\$HOME/.open-runner-worker/jobs/$found/ctl.sh\" fetch '$found'$args" </dev/null
+            exit $?
+        fi
         for p in "$@"; do
             shift
             locate "$p"

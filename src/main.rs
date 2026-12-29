@@ -33,7 +33,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run a command on this folder, or on a repository on the box
-    Run(RunArgs),
+    Run(Box<RunArgs>),
+    /// Manage the coordinator's Linux Docker workers
+    Worker {
+        #[command(subcommand)]
+        command: WorkerCommand,
+    },
     /// List the jobs on the box
     List {
         #[arg(long)]
@@ -114,8 +119,36 @@ enum RepoCommand {
     Remove { name: String },
 }
 
+#[derive(Subcommand)]
+enum WorkerCommand {
+    /// Register a worker by its SSH address as seen from the coordinator
+    Add {
+        name: String,
+        address: String,
+        /// Total job memory on this worker (default 75% of RAM)
+        #[arg(long)]
+        budget: Option<String>,
+    },
+    /// Show workers and their current reservations
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop scheduling on an idle worker
+    Remove { name: String },
+}
+
 #[derive(Args)]
 struct RunArgs {
+    /// Host Linux distribution (e.g. ubuntu), linux or any
+    #[arg(long)]
+    os: Option<String>,
+    /// Host architecture as reported by uname -m, or any
+    #[arg(long)]
+    arch: Option<String>,
+    /// Require a registered worker by name, local or any
+    #[arg(long)]
+    worker: Option<String>,
     /// Use this repository on the box (see "repo add") and not the folder you are in
     #[arg(long)]
     repo: Option<String>,
@@ -185,7 +218,8 @@ fn real_main() -> Result<u8> {
         "no box is set: use --host user@box, OPEN_RUNNER_HOST, or host = \"user@box\" in ~/.config/open-runner/config.toml",
     )?)?;
     match cli.command {
-        Command::Run(args) => return run(&host, config, args),
+        Command::Run(args) => return run(&host, config, *args),
+        Command::Worker { command } => workers(&host, command)?,
         Command::List { json } => list(&host, json)?,
         Command::Status { json } => status(&host, json)?,
         Command::Logs { id, follow } => {
@@ -231,6 +265,63 @@ fn real_main() -> Result<u8> {
     Ok(0)
 }
 
+fn workers(host: &Host, command: WorkerCommand) -> Result<()> {
+    let check = |name: &str| -> Result<()> {
+        repos::check_name(name)?;
+        anyhow::ensure!(
+            name.len() <= 64 && !matches!(name, "local" | "any"),
+            "invalid or reserved worker name"
+        );
+        Ok(())
+    };
+    match command {
+        WorkerCommand::Add { name, address, budget } => {
+            check(&name)?;
+            anyhow::ensure!(
+                !address.is_empty()
+                    && !address.starts_with('-')
+                    && address
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"@._-:".contains(&b)),
+                "use an SSH alias or user@host"
+            );
+            let mb = budget.as_deref().map(parse_mb).transpose()?.unwrap_or(0);
+            host.ctl_inherit(&["worker-add", &name, &address, &mb.to_string()])?;
+        }
+        WorkerCommand::Remove { name } => {
+            check(&name)?;
+            host.ctl_inherit(&["worker-remove", &name])?;
+        }
+        WorkerCommand::List { json } => {
+            let pool = jobs::overview(host)?.machine.workers;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&pool)?);
+            } else {
+                print_workers(&pool);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_workers(pool: &[jobs::Worker]) {
+    println!(
+        "{:<16} {:<8} {:<14} {:<10} {:>12} {:>18}",
+        "WORKER", "STATE", "OS", "ARCH", "CPU", "JOB MEMORY (MB)"
+    );
+    for w in pool {
+        println!(
+            "{:<16} {:<8} {:<14} {:<10} {:>12} {:>18}",
+            w.name,
+            if w.online { "online" } else { "offline" },
+            w.os,
+            w.arch,
+            format!("{}/{}", w.jobs_cpu, w.threads),
+            format!("{}/{}", w.jobs_mb, w.budget_mb)
+        );
+    }
+}
+
 fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
     // KEY alone means its value on this computer.
     let env = args.env.into_iter().map(|v| {
@@ -241,6 +332,9 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
         Ok(format!("{v}={value}"))
     });
     let options = Options {
+        os: args.os,
+        arch: args.arch,
+        worker: args.worker,
         cpu: args.cpu,
         mem: args.mem,
         disk: args.disk,
@@ -335,8 +429,8 @@ fn list(host: &Host, json: bool) -> Result<()> {
         return Ok(());
     }
     println!(
-        "{:<21} {:<13} {:>4} {:>7} {:>5} {:>8}  {:<20} COMMAND",
-        "ID", "STATE", "EXIT", "TIME", "CPU", "MEMORY", "PROJECT"
+        "{:<21} {:<13} {:>4} {:>7} {:>5} {:>8}  {:<16} {:<20} COMMAND",
+        "ID", "STATE", "EXIT", "TIME", "CPU", "MEMORY", "WORKER", "PROJECT"
     );
     for j in &o.jobs {
         let exit = j.exit.map_or("-".into(), |e| e.to_string());
@@ -344,11 +438,12 @@ fn list(host: &Host, json: bool) -> Result<()> {
             duration(j.ended.unwrap_or(o.machine.now).saturating_sub(s))
         });
         println!(
-            "{:<21} {:<13} {exit:>4} {time:>7} {:>5} {:>8}  {:<20} {}",
+            "{:<21} {:<13} {exit:>4} {time:>7} {:>5} {:>8}  {:<16} {:<20} {}",
             j.id,
             j.state,
             j.cpu,
             format!("{} MB", j.mem_mb),
+            j.worker.as_deref().unwrap_or("-"),
             j.project,
             j.command
         );
@@ -373,6 +468,9 @@ fn status(host: &Host, json: bool) -> Result<()> {
         gb(m.jobs_mb),
         gb(m.budget_mb)
     );
+    if m.workers.len() > 1 {
+        print_workers(&m.workers);
+    }
     println!("Disk    {:.1} of {:.1} GB free", gb(m.disk_free_mb), gb(m.disk_mb));
     Ok(())
 }
