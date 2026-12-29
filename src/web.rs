@@ -149,8 +149,11 @@ impl App {
             // The GitHub jobs that wait for this box.
             (Method::Get, ["api", "actions"]) => {
                 let mut report = self.actions.report()?;
-                if report.configured {
+                // Reading the runners reads the system log, so only when there is something to sort out.
+                if report.jobs.iter().any(|j| j.state == "queued") {
                     report.jobs = actions::waiting_for(report.jobs, &runners::read(&self.host)?);
+                } else {
+                    report.jobs.clear();
                 }
                 Ok(json(200, &serde_json::to_value(report)?))
             }

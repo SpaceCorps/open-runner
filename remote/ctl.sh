@@ -80,7 +80,11 @@ runners() {
     command -v journalctl >/dev/null || return 0
     # What a queued job of GitHub Actions must ask for to run here.
     printf 'box\t%s\t%s\n' "$(uname -n)" "$(uname -m)"
-    systemctl list-units --all --plain --no-legend 'actions.runner.*' 2>/dev/null | while read -r unit _ active _; do
+    # Also the stopped ones that are not loaded: a runner that waits to be started still takes jobs, and has old ones.
+    {
+        systemctl list-units --all --plain --no-legend 'actions.runner.*' 2>/dev/null | awk '{ print $1, $3 }'
+        systemctl list-unit-files --no-legend 'actions.runner.*' 2>/dev/null | awk '{ print $1, "inactive" }'
+    } | awk '$1 ~ /[.]service$/ && $1 !~ /@/ && !seen[$1]++' | while read -r unit active; do
         name=${unit%.service}
         scope=${name#actions.runner.}
         scope=${scope%.*}
