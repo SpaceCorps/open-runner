@@ -28,11 +28,13 @@ list() {
         d=${d%/}
         [ -f "$d/meta" ] || continue
         (
-            SOURCE=
+            SOURCE= FOLDER= REPOSITORY=
             . "$d/meta"
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
+            # A job on a repository of the box is that repository's.
+            [ -z "$COMMIT" ] || REPOSITORY=$(url_of "$PROJECT")
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
                 "$(cat "$d/started" 2>/dev/null)" "$(cat "$d/ended" 2>/dev/null)" "$CPU" "$MEM_MB" "$DISK_MB" "$TIMEOUT" "$PRIORITY" \
-                "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$TITLE"
+                "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$FOLDER" "$REPOSITORY" "$TITLE"
         )
     done
 }

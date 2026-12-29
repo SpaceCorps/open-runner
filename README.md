@@ -179,6 +179,10 @@ page for 90 days. The browser keeps a random token, not your password, and `~/.c
 hashes of those tokens. Running `set-login` again signs every browser out. To keep the password too, let your browser's
 password manager save it.
 
+In the list, "Repository / folder" says what a job belongs to: the GitHub repository (`owner/name`) of the folder it was
+sent from, also from a subfolder or a linked worktree, and else the last part of the folder's path. Point at it to see
+the whole path on the computer that sent it. Jobs sent before this was kept show their project's name.
+
 To have it always on, run both on the box itself, and give it an address in your private network (for example Tailscale):
 
 ```sh

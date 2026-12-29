@@ -26,6 +26,14 @@ ok "files, .gitignore, environment" "$out" "hello
 .gitignore in.txt link it's \$HOME"
 ok "results come back" "$(cat open-runner-out/*/out/r)" r
 "$run" run "${small[@]}" -- sh -c 'exit 7' 2>/dev/null; ok "exit code of a failed job" $? 7
+# Where a job came from is kept as text: nothing in a folder's name is run, on either side.
+odd=$tmp/$'it\'s "a" $(touch pwned) `id` \\n\nend'
+mkdir -p "$odd/sub" && git -C "$odd" init -q && git -C "$odd" remote add origin git@github.com:some-owner/some.name.git
+id=$(cd "$odd/sub" && "$run" run -d "${small[@]}" -- true 2>/dev/null)
+from() { "$run" list --json | jq -r --arg id "$1" ".[] | select(.id == \$id) | .$2"; }
+ok "the repository is named" "$(from "$id" repository)" some-owner/some.name
+ok "the folder is kept as it is" "$(from "$id" folder)" "$(cd "$odd/sub" && printf %s "$(pwd -P)" | tr '\n' ' ')"
+ok "a folder's name runs nothing" "$(on_box 'ls "$HOME/pwned" "$HOME/.open-runner/jobs/'"$id"'/pwned" 2>/dev/null')$(find "$tmp" -name pwned)" ""
 ok "arguments stay apart" "$("$run" run "${small[@]}" -- printf '%s|' 'a b' "c'd" '$x' 2>/dev/null)" "a b|c'd|\$x|"
 
 "$run" run "${small[@]}" -- 'head -c 400M /dev/zero | tail >/dev/null' > oom.log 2>&1; ok "too much memory fails" $(($? != 0)) 1

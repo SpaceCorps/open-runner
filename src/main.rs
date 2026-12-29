@@ -5,6 +5,7 @@ mod actions;
 mod config;
 mod jobs;
 mod login;
+mod origin;
 mod remote;
 mod repos;
 mod runners;
@@ -384,7 +385,15 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
         }
     };
     let spec = Spec::new(options, &config)?;
-    let (id, sent) = jobs::submit(host, &spec, &source, &project, &jobs::this_computer())?;
+    let origin = match source {
+        Source::Folder(folder) => origin::Origin::of_folder(jobs::this_computer(), folder),
+        // The folder we are in has nothing to do with a job on the box's repository.
+        Source::Commit(_) => origin::Origin {
+            sender: jobs::this_computer(),
+            ..Default::default()
+        },
+    };
+    let (id, sent) = jobs::submit(host, &spec, &source, &project, &origin)?;
     match source {
         Source::Commit(c) => eprintln!("open-runner: {id} ({project} at {})", &c[..10]),
         Source::Folder(_) => {
