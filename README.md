@@ -1,40 +1,82 @@
-# Open Runner
+# Open Runner · Self-hosted build and test runner
 
-Run builds, tests and other jobs on your own machine instead of your laptop. Open Runner sends a folder over ssh, runs a
-command on it in a container with CPU, memory, disk and time limits, and brings back the log and the results. Jobs that
-don't fit in memory wait in a queue, and what builds leave behind is deleted before a repository goes over its disk limit.
+[![CI](https://github.com/SpaceCorps/open-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/SpaceCorps/open-runner/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/SpaceCorps/open-runner)](https://github.com/SpaceCorps/open-runner/releases/latest)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-![The web page: two repositories, with the disk each one uses and may use](docs/web.png)
+Run a build on your Linux server without committing or pushing your work. Open Runner sends your working
+directory over SSH, queues the job, and runs it in Docker. The Rust CLI streams the log, returns the
+command’s exit code and downloads the files you request. You can also start jobs and watch them in the web dashboard.
 
-Use it from the command line or from a web page. The page has nothing that the command line can't do.
-
-```sh
-open-runner run -- 'cargo test --workspace'                      # uses the image and limits of open-runner.toml
-open-runner run --cpu 16 --mem 12G --out dist -- ./build.sh      # brings dist back into open-runner-out/<id>/
-open-runner run --detach --priority low -- ./long-test.sh        # returns at once
-open-runner list
-open-runner logs -f last
-open-runner cancel 1f3a                                          # a unique part of the id is enough
-open-runner status                                               # how busy the machine is
-open-runner web                                                  # the web page
-```
-
-To let Claude Code on your computer use it for heavy builds and tests, see [docs/claude-code.md](docs/claude-code.md).
-
-`Ctrl-C` leaves the job running; `open-runner cancel` stops it. `open-runner run` exits with the command's own exit code.
-`list` and `status` take `--json` for scripts.
+[Quickstart](#setting-up) · [Worker pools](#one-queue-for-several-machines) · [Dashboard](#the-web-page) ·
+[GitHub Actions monitoring](#github-actions) · [Configuration](#settings) · [Claude Code](docs/claude-code.md)
 
 ## Setting up
 
-The box needs Linux, an ssh server, Docker, and a user in the `docker` group. That user can do anything on the machine
-through Docker, so give the box, or the VM, no other secrets. Log in with an ssh key.
+**Client** — Install SSH and [download Open Runner](https://github.com/SpaceCorps/open-runner/releases/latest).
+Choose the archive for the computer you type commands on.
 
-On your computer:
+| Client | Archive suffix |
+| --- | --- |
+| Linux x64 | `x86_64-unknown-linux-gnu.tar.gz` |
+| Linux ARM64 | `aarch64-unknown-linux-gnu.tar.gz` |
+| macOS on Apple silicon | `aarch64-apple-darwin.tar.gz` |
+| Windows x64 | `x86_64-pc-windows-msvc.zip` |
+
+Compare the archive’s SHA-256 digest with the matching line in `SHA256SUMS`. Use `sha256sum` on Linux,
+`shasum -a 256` on macOS or `Get-FileHash` in PowerShell. Extract it and put the executable on your `PATH`.
+You can also build from source with Rust and Cargo.
 
 ```sh
-cargo install --git https://github.com/SpaceCorps/open-runner
-mkdir -p ~/.config/open-runner
-echo 'host = "builder@box"' > ~/.config/open-runner/config.toml
+cargo install --locked --git https://github.com/SpaceCorps/open-runner
+```
+
+**Server** — Use a dedicated Linux machine or VM with Docker and an SSH server.
+Set up key-based login and verify the host key. The SSH user needs permission to run Docker,
+which gives it control of the host. Keep unrelated secrets off the machine.
+Open Runner sends its scripts with each job, so you only install the CLI on the client.
+
+### Run your first remote job
+
+Replace `builder@box` with your SSH destination. Start in an empty directory so you can see exactly what gets sent.
+
+```sh
+mkdir runner-demo
+cd runner-demo
+open-runner --host builder@box check
+open-runner --host builder@box run --cpu 1 --mem 256M --out result.txt -- 'echo hello > result.txt'
+```
+
+Look for `hello` in `open-runner-out/<job-id>/result.txt`. To omit `--host` on future runs,
+add `host = "builder@box"` at the top of `~/.config/open-runner/config.toml` or set
+`OPEN_RUNNER_HOST`. On the Linux server itself you can use `--host local`.
+
+### Build and test a project
+
+From a Rust workspace, run tests with a toolchain image or bring back a release binary.
+For other languages, choose an image with your project’s tools.
+
+```sh
+open-runner run --image rust:1 -- cargo test --workspace
+open-runner run --image rust:1 --out target/release/app -- cargo build --release --bin app
+open-runner run --detach --priority low --image rust:1 -- cargo test
+open-runner list
+open-runner logs -f last
+open-runner status --json
+```
+
+Pressing Ctrl-C leaves the remote job running. Use `open-runner cancel <id>` to stop it.
+A unique prefix of the job ID works. Use `open-runner list --json` in scripts.
+
+**Use trusted projects only.** Check [what gets sent](#what-is-sent) before submitting a folder.
+Jobs can share caches and run code you supply. Keep the dashboard private and never run unreviewed
+fork pull requests on a trusted worker. See [security guidance](SECURITY.md).
+
+![Open Runner dashboard showing repository disk usage, build caches and cleanup controls](docs/web.png)
+
+To change the default memory budget after setup, run the following commands.
+
+```sh
 open-runner check
 open-runner budget 12G      # the memory all jobs together may use; leave room for whatever else runs there
 ```
@@ -128,7 +170,7 @@ open-runner web
 ```
 
 It listens on your own computer, at http://127.0.0.1:7878. Only a hash of the password is kept, in
-`~/.config/open-runner/login.toml`, and there is no login until you set one. The page shows the jobs, the live log and how
+`~/.config/open-runner/login.toml`, and the server requires a login before it starts. The page shows the jobs, the live log and how
 busy the machine is. It can start a job on a repository or a folder you pick, stop jobs, download results, add repositories
 and change their disk limits, set the memory budget and clean up.
 
@@ -228,6 +270,8 @@ Tests: `cargo test`, `pnpm test run` in `web`, and `OPEN_RUNNER_HOST=user@box te
 Run `bash tests/pool.sh /path/to/open-runner` on Linux with Docker for the multi-worker suite.
 It uses separate temporary home directories. Pass an extra dedicated SSH destination to test a real worker.
 
-## Licence
+See the [signed release procedure](docs/releasing.md) for packaging, notarization and verification.
 
-MIT, see [LICENSE](LICENSE).
+## License
+
+Open Runner uses the [MIT license](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.txt) for bundled dependencies.
