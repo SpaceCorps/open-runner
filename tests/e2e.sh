@@ -50,6 +50,26 @@ ok "high priority goes first" "$(state "$a") $(state "$b") $(state "$c")" "cance
 "$run" cancel "$b" >/dev/null; until_state "$b" cancelled; ok "cancel in the queue" "$(state "$b")" cancelled
 "$run" cancel "$c" >/dev/null; until_state "$c" cancelled
 
+# max_queued: don't add to a queue
+mkdir -p "$tmp/settings"; echo 'max_queued = 0' > "$tmp/settings/config.toml"
+count() { "$run" list | awk -v s="$1" '$2 == s' | wc -l; }
+jobs_now() { "$run" list | awk 'NR > 1' | wc -l; }
+a=$("$run" run -d --mem 400M -- 'sleep 60' 2>/dev/null); until_state "$a" running
+pids=(); for i in 1 2 3 4 5 6; do "$run" run -d --mem 400M -- 'sleep 60' >/dev/null 2>"q$i.log" & pids+=($!); done
+: > codes; for p in "${pids[@]}"; do wait "$p"; echo $? >> codes; done
+codes=$(sort codes | uniq -c | tr -s ' \n' ' ')
+ok "max_queued: of jobs sent at once one waits" "$codes$(count queued)" " 1 0 5 75 1"
+before=$(jobs_now)
+"$run" run --mem 400M -- true > r.log 2>&1; ok "max_queued: refused with its own exit code" $? 75
+ok "max_queued: nothing is submitted" "$(jobs_now)" "$before"
+ok "max_queued: it says what to do" "$(grep -c '1 job(s) already queued on this machine.*on this computer.*--queue' r.log)" 1
+d=$("$run" run -d --mem 100M --cpu 1 --priority high -- 'sleep 60' 2>/dev/null); ok "max_queued: a job that starts now is taken" $? 0
+until_state "$d" running
+"$run" run -d --queue --mem 400M -- 'sleep 60' >/dev/null 2>&1; ok "max_queued: --queue submits anyway" "$? $(count queued)" "0 2"
+rm "$tmp/settings/config.toml"
+"$run" run -d --mem 400M -- 'sleep 60' >/dev/null 2>&1; ok "without max_queued it queues" "$? $(count queued)" "0 3"
+for i in $("$run" list | awk '$2 == "queued" || $2 == "running" { print $1 }'); do "$run" cancel "$i" >/dev/null; until_state "$i" cancelled; done
+
 # Repositories and their disk limits
 "$run" repo remove e2e-app >/dev/null 2>&1
 src=$(on_box 'd=$(mktemp -d); cd "$d"; git init -q -b main; git config user.email e2e@example.com; git config user.name e2e
@@ -124,6 +144,17 @@ ok "no container is left" "$left" 0
 # Nothing of ours runs, so this one starts however busy the CPU is.
 d=$("$run" run -d "${small[@]}" -- 'sleep 60' 2>/dev/null); until_state "$d" running
 ok "automatic budget: the first job starts" "$(state "$d")" running
-"$run" cancel "$d" >/dev/null; until_state "$d" cancelled; "$run" clean >/dev/null
+"$run" cancel "$d" >/dev/null; until_state "$d" cancelled
+# --mem is what is set aside, not a wall. The ceiling is made small here, so that the machine is never filled.
+had=$(on_box 'cat "$HOME/.open-runner/job_max_mb" 2>/dev/null')
+on_box 'echo 800 > "$HOME/.open-runner/job_max_mb"'
+grow='head -c 400M /dev/zero | tail >/dev/null'
+"$run" run "${small[@]}" -- "$grow" > soft.log 2>&1; ok "automatic budget: a job may grow past --mem" $? 0
+"$run" run "${small[@]}" -e OPEN_RUNNER_HARD_MEM=1 -- "$grow" > soft.log 2>&1
+ok "automatic budget: a hard limit can be asked for" "$(grep -c 'its limit is 256 MB' soft.log)" 1
+"$run" run "${small[@]}" -- 'tail /dev/zero' > soft.log 2>&1
+ok "automatic budget: a job can't take everything" "$(grep -c 'may use up to 800 MB' soft.log)" 1
+if [ -n "$had" ]; then on_box "echo $had > \"\$HOME/.open-runner/job_max_mb\""; else on_box 'rm "$HOME/.open-runner/job_max_mb"'; fi
+"$run" clean >/dev/null
 "$run" budget "$old" >/dev/null
 [ $fails = 0 ] && echo "all good" || { echo "$fails failed"; exit 1; }

@@ -81,6 +81,21 @@ open-runner check
 open-runner budget 12G      # the memory all jobs together may use, or "auto": see "How the limits work"
 ```
 
+### Don't pile up a queue
+
+With `max_queued` in `~/.config/open-runner/config.toml`, `open-runner run` refuses to submit when the job would
+have to wait and more than that many jobs are queued on the box already:
+
+```toml
+max_queued = 0     # run only if it starts now, or nothing else is waiting
+```
+
+Nothing is submitted then. The exit code is **75**, and the message says how many jobs are queued, so run the command
+on your own computer instead, or add `--queue` to queue it anyway. A job that can start at once is always accepted,
+and the box decides under its lock, so many clients that submit at the same moment can't all get in. The queue itself
+is not changed. Without `max_queued` every job is queued, as before. A project's `open-runner.toml` can't set it, the
+web page is not bound by it, and a job's own exit code 75 is passed on like any other.
+
 ## One queue for several machines
 
 Keep the same `host` on every client. That Linux box coordinates all jobs and runs jobs itself as
@@ -242,13 +257,22 @@ Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 2 hour
 
 ## How the limits work
 
-- **Memory** is a hard limit per job, without swap. Jobs together stay under the budget (75 % of the machine until you
-  set one): a job that doesn't fit waits.
+- **Memory**: with a fixed budget `--mem` is a hard limit per job, without swap. Jobs together stay under the budget
+  (75 % of the machine until you set one): a job that doesn't fit waits.
 - `open-runner budget auto` looks at what is really in use instead: a job starts when a quarter of the machine's memory and
   half of what the job may use are free, however much the running jobs have reserved. That takes
-  other containers and GitHub runners into account too. A full CPU holds back a second job, never the first. Jobs that all grow to their limit at once can then run out of
-  memory. It is for the coordinator; other workers keep their budget. A job sent by an older open-runner still goes by the
-  last fixed budget, so update every computer that sends jobs.
+  other containers and GitHub runners into account too. A full CPU holds back a second job, never the first. It is for
+  the coordinator; other workers keep their budget and hard limits. A job sent by an older open-runner still goes by the
+  last fixed budget and has a hard limit, so update every computer that sends jobs.
+- With `auto`, `--mem` is what a job sets aside to start, **not where it dies**. It may grow while the machine has memory,
+  up to all but an eighth of it (2 GB at least) and up to 2 GB of swap, or to the number of MB in
+  `~/.open-runner/job_max_mb`. When the machine does run out, the kernel kills jobs before other programs. For a job
+  that must not grow, pass `--env OPEN_RUNNER_HARD_MEM=1`. The ceiling is per job: to cap all jobs together, set a limit
+  once on the systemd slice they run in (it needs root, and Docker's systemd cgroup driver):
+
+  ```sh
+  sudo systemctl set-property open-runner.slice MemoryMax=24G MemorySwapMax=4G
+  ```
 - **Priority** decides who leaves the queue first, and who gets more CPU when the box is busy (4 times per step). The
   first job in the queue is never overtaken by a smaller one of the same or lower priority.
 - **Disk** is measured every few seconds and the job is stopped when it is over, so a fast writer can overshoot. A

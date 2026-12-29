@@ -112,6 +112,25 @@ case $cmd in
     worker-remove) unregister "$1" ;;
     overview) refresh_workers; box; workers; echo; list ;;
     box) box ;;
+    room) # max_queued, id, mem_mb, cpu, priority, os, arch, worker of a job not sent yet: prints the queued jobs if it is too many
+        ID=$2 MEM_MB=$3 CPU=$4 PRIORITY=$5 WANT_OS=$6 WANT_ARCH=$7 WANT_WORKER=$8
+        job=$jobs/$ID
+        refresh_workers
+        (
+            flock 9
+            if too_many_queued "$1" && [ -z "$(choose_worker)" ]; then echo "$queued"; fi
+        ) 9> "$root/lock" ;;
+    admission) # id: waits until the box has decided on a new job; a refused one is deleted and the queued jobs printed
+        find_job "$1"
+        n=0
+        while [ ! -f "$dir/state" ] && [ "$n" -lt 600 ]; do
+            sleep 0.1
+            n=$((n + 1))
+        done
+        if [ -f "$dir/refused" ]; then
+            cat "$dir/refused"
+            wipe "$dir"
+        fi ;;
     runners) runners ;;
     status)
         find_job "$1"
