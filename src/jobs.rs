@@ -635,7 +635,7 @@ mod tests {
     #[test]
     fn reservations_do_not_reduce_the_coordinators_budget() {
         let o = parse_overview(
-            "worker local online debian x86_64 8 1024 5000\nworker mini offline ubuntu aarch64 4 2048 9000\n\nid\trunning\t\t5\t\t1.5\t300\t10\t60\t2\timg\tp\t\tmini\tubuntu\tany\tany\t\techo\n",
+            "worker local online debian x86_64 8 1024 5000\nworker mini offline ubuntu aarch64 4 2048 9000\n\nid\trunning\t\t5\t\t1.5\t300\t10\t60\t2\timg\tp\t\tmini\tubuntu\tany\tany\t\t\t\techo\n",
         );
         assert_eq!(o.machine.jobs_mb, 0);
         let remote = &o.machine.workers[1];
