@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -14,9 +15,12 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{self, Config};
+use crate::runners::Runners;
 
-/// GitHub allows 5000 calls an hour, so a report is made at most this often.
+/// GitHub allows 5000 calls an hour, so a report is made at most this often, and less often when it takes so many
+/// calls that reports would take more than half of those.
 const FRESH: Duration = Duration::from_secs(60);
+const CALLS_AN_HOUR: u64 = 2500;
 /// How many of a repository's newest runs are shown, besides all that are queued or running.
 const RECENT: u32 = 10;
 
@@ -47,6 +51,8 @@ pub struct Row {
     pub ended: Option<i64>,
     pub runner: String,
     pub url: String,
+    /// What the job asks of a runner, as in `runs-on`.
+    pub labels: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -82,29 +88,45 @@ struct Job {
     completed_at: Option<String>,
     runner_name: Option<String>,
     html_url: Option<String>,
+    #[serde(default)]
+    labels: Vec<String>,
 }
 
 /// Keeps the last report, and the jobs of runs that have ended: those never change.
 #[derive(Default)]
 pub struct Watcher {
     ended: Mutex<HashMap<(u64, u32), Vec<Row>>>,
-    last: Mutex<Option<(Instant, Report)>>,
+    /// The last report, when it was made and for how long it is good.
+    last: Mutex<Option<(Instant, Duration, Report)>>,
+    /// Leave out the runs that have ended, which saves calls.
+    open_only: bool,
+    calls: AtomicU32,
 }
 
 impl Watcher {
+    /// One that only looks at runs that are queued or running.
+    pub fn open_runs() -> Self {
+        Self {
+            open_only: true,
+            ..Self::default()
+        }
+    }
+
     pub fn report(&self) -> Result<Report> {
         // Held while asking GitHub, so that several pages don't ask at once.
         let mut last = self.last.lock().expect("no thread panics with the lock");
-        if let Some((at, report)) = &*last
-            && at.elapsed() < FRESH
+        if let Some((at, good_for, report)) = &*last
+            && at.elapsed() < *good_for
         {
             return Ok(Report {
                 now: now(),
                 ..report.clone()
             });
         }
+        self.calls.store(0, Ordering::Relaxed);
         let report = self.ask(&Config::user()?.actions)?;
-        *last = Some((Instant::now(), report.clone()));
+        let good_for = good_for(self.calls.load(Ordering::Relaxed));
+        *last = Some((Instant::now(), good_for, report.clone()));
         Ok(report)
     }
 
@@ -138,12 +160,15 @@ impl Watcher {
     fn repo(&self, repo: &str, token: &str) -> Result<Vec<Row>> {
         check_repo(repo)?;
         let mut runs: Vec<Run> = Vec::new();
-        for query in [
+        let mut queries = vec![
             "status=in_progress&per_page=50".to_string(),
             "status=queued&per_page=50".to_string(),
-            format!("per_page={RECENT}"),
-        ] {
-            let found: Runs = get(&format!("repos/{repo}/actions/runs?{query}"), token)?;
+        ];
+        if !self.open_only {
+            queries.push(format!("per_page={RECENT}"));
+        }
+        for query in queries {
+            let found: Runs = self.get(&format!("repos/{repo}/actions/runs?{query}"), token)?;
             for run in found.workflow_runs {
                 if !runs.iter().any(|r| r.id == run.id) {
                     runs.push(run);
@@ -165,7 +190,7 @@ impl Watcher {
                 continue;
             }
             let path = format!("repos/{repo}/actions/runs/{}/jobs?filter=latest&per_page=100", run.id);
-            let jobs: Jobs = get(&path, token)?;
+            let jobs: Jobs = self.get(&path, token)?;
             let made = rows_of(repo, &run, jobs.jobs);
             if done {
                 self.ended
@@ -177,6 +202,44 @@ impl Watcher {
         }
         Ok(rows)
     }
+
+    fn get<T: DeserializeOwned>(&self, path: &str, token: &str) -> Result<T> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        get(path, token)
+    }
+}
+
+/// How long a report that took this many calls is good for.
+fn good_for(calls: u32) -> Duration {
+    FRESH.max(Duration::from_secs(u64::from(calls) * 3600 / CALLS_AN_HOUR))
+}
+
+/// The queued jobs that a runner on the box can take, the oldest first. Its runners have the labels `self-hosted`, its
+/// system, its processor and its name, and serve one organisation or repository each.
+pub fn waiting_for(rows: Vec<Row>, box_: &Runners) -> Vec<Row> {
+    let arch = match box_.arch.as_str() {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let has = ["self-hosted", "linux", arch, box_.host.as_str()];
+    let mut waiting: Vec<Row> =
+        rows.into_iter()
+            .filter(|r| {
+                let ours = |label: &String| has.iter().any(|h| h.eq_ignore_ascii_case(label));
+                let owner = r.repo.split('/').next().unwrap_or_default();
+                // The service of a runner is named after the organisation, or the owner and repository with a hyphen.
+                let scope = r.repo.replace('/', "-");
+                r.state == "queued"
+                    && !r.labels.is_empty()
+                    && r.labels.iter().all(ours)
+                    && box_.runners.iter().any(|runner| {
+                        runner.scope.eq_ignore_ascii_case(owner) || runner.scope.eq_ignore_ascii_case(&scope)
+                    })
+            })
+            .collect();
+    waiting.sort_by_key(|r| r.created);
+    waiting
 }
 
 fn rows_of(repo: &str, run: &Run, jobs: Vec<Job>) -> Vec<Row> {
@@ -192,6 +255,7 @@ fn rows_of(repo: &str, run: &Run, jobs: Vec<Job>) -> Vec<Row> {
         ended: None,
         runner: String::new(),
         url: run.html_url.clone(),
+        labels: Vec::new(),
     };
     if jobs.is_empty() {
         return vec![row(String::new(), &run.status, &run.conclusion)];
@@ -207,6 +271,7 @@ fn rows_of(repo: &str, run: &Run, jobs: Vec<Job>) -> Vec<Row> {
             }
             r.runner = j.runner_name.unwrap_or_default();
             r.url = j.html_url.unwrap_or(r.url);
+            r.labels = j.labels;
             r
         })
         .collect()
@@ -308,6 +373,48 @@ mod tests {
         for bad in ["open-runner", "a/b/c", "a/..", "../b", "a/b?x=1", "a/b\"", "a/", "/b"] {
             assert!(check_repo(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_queued_jobs_of_the_box_wait_for_it() {
+        let box_ =
+            crate::runners::parse("box\tmm1\tx86_64\nrunner\tmm1-1\tinactive\tAcme\nrunner\tsolo\tactive\tme-tool\n");
+        let row = |repo: &str, job: &str, state: &str, created, labels: &[&str]| Row {
+            repo: repo.into(),
+            workflow: "CI".into(),
+            branch: "main".into(),
+            job: job.into(),
+            state: state.into(),
+            done: false,
+            created: Some(created),
+            started: None,
+            ended: None,
+            runner: String::new(),
+            url: String::new(),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+        };
+        let ours = &["self-hosted", "Linux", "X64"];
+        let found = waiting_for(
+            vec![
+                row("acme/app", "later", "queued", 9, ours),
+                row("acme/app", "named", "queued", 1, &["mm1"]),
+                row("me/tool", "one repository", "queued", 5, ours),
+                row("me/other", "no runner", "queued", 2, ours),
+                row("acme/app", "mac", "queued", 2, &["self-hosted", "macOS"]),
+                row("acme/app", "hosted", "queued", 2, &["ubuntu-latest"]),
+                row("acme/app", "runs", "in_progress", 2, ours),
+                row("acme/app", "no labels", "queued", 2, &[]),
+            ],
+            &box_,
+        );
+        let names: Vec<&str> = found.iter().map(|r| r.job.as_str()).collect();
+        assert_eq!(names, ["named", "one repository", "later"]);
+    }
+
+    #[test]
+    fn many_calls_make_reports_rarer() {
+        assert_eq!(good_for(10), FRESH);
+        assert_eq!(good_for(100), Duration::from_secs(144));
     }
 
     #[test]

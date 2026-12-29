@@ -69,7 +69,7 @@ export interface Overview {
   host: string;
   box: Box;
   jobs: Job[];
-  runners: { runners: { name: string; online: boolean }[]; jobs: RunnerJob[] };
+  runners: { jobs: RunnerJob[] };
 }
 
 export interface Repo {
@@ -137,6 +137,7 @@ export interface ActionJob {
 export interface ActionsReport {
   configured: boolean;
   now: number;
+  /** Only those that are queued for this machine, the oldest first. */
   jobs: ActionJob[];
   errors: string[];
 }
