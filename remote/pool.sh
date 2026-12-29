@@ -1,8 +1,15 @@
 # One registry on the coordinator. Only worker-add can choose an SSH destination.
 worker_ssh() {
+    # Linux limits Unix socket paths to 108 bytes. OpenSSH expands %C to 40
+    # bytes and appends a random suffix while opening the master socket.
+    if [ "$(printf %s "$root" | wc -c)" -le 44 ]; then
+        set -- -o ControlMaster=auto -o ControlPath="$root/ssh-%C" -o ControlPersist=30 -- "$@"
+    else
+        set -- -o ControlPath=none -- "$@"
+    fi
     ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=4 \
         -o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
-        -o ControlMaster=auto -o ControlPath="$root/ssh-%C" -o ControlPersist=30 -- "$@"
+        "$@"
 }
 
 # The same probe runs on the coordinator and over SSH. Values are data, never sourced.
