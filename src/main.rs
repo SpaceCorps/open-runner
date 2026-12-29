@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 
-use config::{Config, Priority, parse_mb};
+use config::{Config, Priority, parse_budget, parse_mb};
 use jobs::{Options, Source, Spec, check_id, check_out};
 use remote::Host;
 
@@ -262,10 +262,17 @@ fn real_main() -> Result<u8> {
         Command::Repo { command } => repo(&host, command)?,
         Command::Budget { memory } => {
             let mb = match memory {
-                Some(m) => host.ctl(&["budget", &parse_mb(&m)?.to_string()])?,
+                Some(m) => host.ctl(&["budget", &parse_budget(&m)?])?,
                 None => host.ctl(&["budget"])?,
             };
-            println!("Jobs may use {} MB of memory in total.", mb.trim());
+            if jobs::overview(&host)?.machine.budget_auto {
+                println!(
+                    "Jobs start for as long as the machine has room. One job may use {} MB of memory.",
+                    mb.trim()
+                );
+            } else {
+                println!("Jobs may use {} MB of memory in total.", mb.trim());
+            }
         }
         Command::Check => {
             host.ctl_inherit(&["check"]).context("the box is not ready")?;

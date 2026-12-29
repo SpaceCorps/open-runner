@@ -117,6 +117,14 @@ pub fn folder() -> Option<PathBuf> {
 }
 
 /// "16G", "512M" or "1.5G" in megabytes. A bare number is refused: its unit would be a guess.
+/// What `open-runner budget` takes: a size, or "auto" to start jobs for as long as the machine has room.
+pub fn parse_budget(s: &str) -> Result<String> {
+    if s.trim().eq_ignore_ascii_case("auto") {
+        return Ok("auto".into());
+    }
+    Ok(parse_mb(s)?.to_string())
+}
+
 pub fn parse_mb(s: &str) -> Result<u64> {
     let t = s.trim().to_ascii_uppercase();
     let t = t.trim_end_matches('B').trim_end_matches('I');

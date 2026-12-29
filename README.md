@@ -36,7 +36,7 @@ cargo install --git https://github.com/SpaceCorps/open-runner
 mkdir -p ~/.config/open-runner
 echo 'host = "builder@box"' > ~/.config/open-runner/config.toml
 open-runner check
-open-runner budget 12G      # the memory all jobs together may use; leave room for whatever else runs there
+open-runner budget 12G      # the memory all jobs together may use, or "auto": see "How the limits work"
 ```
 
 ## One queue for several machines
@@ -194,13 +194,17 @@ Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 2 hour
 
 - **Memory** is a hard limit per job, without swap. Jobs together stay under the budget (75 % of the machine until you
   set one): a job that doesn't fit waits.
+- `open-runner budget auto` looks at what is really in use instead: a job starts when a quarter of the machine's memory and
+  half of what the job may use are free and the CPU isn't full, however much the running jobs have reserved. That takes
+  other containers and GitHub runners into account too. Jobs that all grow to their limit at once can then run out of
+  memory. It is for the coordinator; other workers keep their budget.
 - **Priority** decides who leaves the queue first, and who gets more CPU when the box is busy (4 times per step). The
   first job in the queue is never overtaken by a smaller one of the same or lower priority.
 - **Disk** is measured every few seconds and the job is stopped when it is over, so a fast writer can overshoot. A
   job has its own limit, for its folder, log and container, and its repository has one for everything together. Docker
   images are shared, so no limit counts them: `open-runner clean --docker` deletes those older than a week that nothing
   uses, also ones that Open Runner didn't get.
-- The budget covers only what Open Runner starts, not other containers or GitHub runners.
+- A fixed budget covers only what Open Runner starts, not other containers or GitHub runners.
 
 ## What is sent
 

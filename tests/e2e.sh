@@ -111,5 +111,6 @@ ok "status" "$("$run" status | grep -c 'of 0.6 GB of their memory budget')" 1
 left=$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -cFx -f <("$run" list | awk 'NR > 1 { print "open-runner-" $1 }'))
 ok "no container is left" "$left" 0
 "$run" clean >/dev/null; ok "clean" "$("$run" list | wc -l)" 1
+"$run" budget auto >/dev/null; ok "automatic budget" "$("$run" budget | grep -c 'as long as the machine has room')" 1
 "$run" budget "${old}M" >/dev/null
 [ $fails = 0 ] && echo "all good" || { echo "$fails failed"; exit 1; }

@@ -45,6 +45,7 @@ box() {
     awk '/^MemTotal/ { print "mem_mb", int($2 / 1024) } /^MemAvailable/ { print "mem_free_mb", int($2 / 1024) }' /proc/meminfo
     df -Pm "$root" | awk 'NR == 2 { print "disk_mb", $2; print "disk_free_mb", $4 }'
     echo "budget_mb $(budget_mb)"
+    if auto_budget; then echo "budget_auto 1"; fi
 }
 
 # Whether $2 lies inside $1 once links are followed: a job may have written a link that leads out of its folder.

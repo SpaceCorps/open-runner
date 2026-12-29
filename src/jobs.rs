@@ -342,6 +342,8 @@ pub struct Machine {
     pub disk_mb: u64,
     pub disk_free_mb: u64,
     pub budget_mb: u64,
+    /// Jobs start for as long as the machine has room; the budget is only the most for one job.
+    pub budget_auto: bool,
     pub jobs_mb: u64,
 }
 
@@ -378,6 +380,7 @@ fn parse_overview(text: &str) -> Overview {
             "disk_mb" => m.disk_mb = n,
             "disk_free_mb" => m.disk_free_mb = n,
             "budget_mb" => m.budget_mb = n,
+            "budget_auto" => m.budget_auto = n == 1,
             _ => {}
         }
     }

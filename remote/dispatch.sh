@@ -1,6 +1,18 @@
+# Whether this machine really has room for one more job, by what is in use now and not by what was reserved: a quarter of
+# the memory and half of what the job may use are free, and the CPU is not full. A job takes a while to grow, so jobs
+# start some time apart. $1: whether other jobs of ours run here.
+has_room() {
+    [ $(($(date +%s) - $(stat -c %Y "$root/last_start" 2>/dev/null || echo 0))) -ge 20 ] || return 1
+    awk -v mem="$MEM_MB" -v threads="$(nproc)" -v load="$(cut -d' ' -f1 /proc/loadavg)" '
+        /^MemTotal/ { total=$2/1024 } /^MemAvailable/ { free=$2/1024 }
+        END { exit !(load < threads*0.9 && free >= total/4 && free >= mem/2) }' /proc/meminfo
+}
+
 # Called with the coordinator lock held. Reservations live on the job, so a
 # second supervisor cannot claim the same capacity before the first upload.
 choose_worker() {
+    auto=0
+    if auto_budget; then if has_room; then auto=1; else auto=-1; fi; fi
     {
         workers
         for d in "$root"/jobs/*/; do
@@ -23,10 +35,14 @@ choose_worker() {
             )
         done
     } | awk -v id="$ID" -v mem="$MEM_MB" -v cpu="$CPU" -v priority="$PRIORITY" \
-        -v target="$WANT_WORKER" -v os="$WANT_OS" -v arch="$WANT_ARCH" '
+        -v auto="$auto" -v target="$WANT_WORKER" -v os="$WANT_OS" -v arch="$WANT_ARCH" '
         function matches(w,t,o,a,m,c) {
             return (t=="any" || t==w) && (o=="any" || o=="linux" || o==system_os[w]) &&
                 (a=="any" || a==machine[w]) && m<=budget[w] && (count==1 || c<=threads[w])
+        }
+        function full(w) {
+            if (w=="local" && auto) return auto<0
+            return used[w]+mem>budget[w]
         }
         $1=="worker" {
             names[++count]=$2; up[$2]=($3=="online"); system_os[$2]=$4; machine[$2]=$5
@@ -41,7 +57,7 @@ choose_worker() {
                 w=names[i]
                 if (!matches(w,target,os,arch,mem,cpu)) continue
                 possible=1
-                if (!up[w] || blocked[w] || used[w]+mem>budget[w] ||
+                if (!up[w] || blocked[w] || full(w) ||
                     (count>1 && (busy[w]+cpu>threads[w]+0.000001 || disk[w]<1))) continue
                 score=used[w]/budget[w]+busy[w]/threads[w]
                 if (best=="" || score<lowest) {best=w; lowest=score}
@@ -57,7 +73,7 @@ reserve() {
         "") return 1 ;;
         "!") note "no registered worker fits worker=$WANT_WORKER os=$WANT_OS arch=$WANT_ARCH cpu=$CPU memory=${MEM_MB}M"
              finish rejected 125 ;;
-        local) ;;
+        local) touch "$root/last_start" ;;
         *) cut -d' ' -f1 "$root/workers/$chosen" > address || return 1 ;;
     esac
     echo "$chosen" > worker && set_state running

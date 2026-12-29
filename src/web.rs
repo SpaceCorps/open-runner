@@ -21,7 +21,7 @@ use tempfile::TempDir;
 use tiny_http::{Header, Method, Request, Response, ResponseBox, Server, StatusCode};
 
 use crate::actions::Watcher;
-use crate::config::{Config, parse_mb};
+use crate::config::{Config, parse_budget, parse_mb};
 use crate::jobs::{self, Options, Source, Spec, check_id, check_out};
 use crate::login::Login;
 use crate::remote::{Host, ended};
@@ -203,7 +203,7 @@ impl App {
             }
             (Method::Post, ["api", "budget"]) => {
                 let memory: String = body(r)?;
-                self.host.ctl(&["budget", &parse_mb(&memory)?.to_string()])?;
+                self.host.ctl(&["budget", &parse_budget(&memory)?])?;
                 Ok(message(200, "the budget is set"))
             }
             _ => Ok(message(404, "there is nothing here")),

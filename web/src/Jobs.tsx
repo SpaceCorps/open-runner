@@ -28,6 +28,7 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
   const close = () => setOpen(undefined);
   const [all, setAll] = useState(false);
   const rows = allJobs(overview);
+  const running = rows.filter((r) => r.state === "running").length;
   const offline = overview.runners.runners.filter((r) => !r.online).map((r) => r.name);
   const memory = box.mem_mb - box.mem_free_mb;
   const disk = box.disk_mb - box.disk_free_mb;
@@ -46,9 +47,14 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
           part={memory / box.mem_mb}
         />
         <Meter
-          name={box.workers.length > 1 ? "Reserved locally" : "Promised to jobs"}
-          value={`${gb(box.jobs_mb)} of ${gb(box.budget_mb)}`}
-          part={box.jobs_mb / box.budget_mb}
+          {...(box.budget_auto
+            ? // What jobs reserved says nothing then: they start for as long as there is room.
+              { name: "Running now", value: `${running} ${running === 1 ? "job" : "jobs"}` }
+            : {
+                name: box.workers.length > 1 ? "Reserved locally" : "Promised to jobs",
+                value: `${gb(box.jobs_mb)} of ${gb(box.budget_mb)}`,
+                part: box.jobs_mb / box.budget_mb,
+              })}
           action={
             <Button size="sm" variant="ghost" className="-mr-2" onClick={() => setOpen("budget")}>
               Change
@@ -202,7 +208,7 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
       {open === "budget" ? (
         <FormDialog
           title="Memory for jobs"
-          description="Running jobs on the coordinator stay under this. A job that doesn't fit waits."
+          description="Jobs together stay under this, and one that doesn't fit waits. With auto, jobs start for as long as the machine has room."
           button="Save"
           close={close}
           submit={async (form) => {
@@ -210,8 +216,15 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
             await refresh();
           }}
         >
-          <Field label="Memory" name="memory" hint={`The machine has ${gb(box.mem_mb)}.`}>
-            <Input defaultValue={`${Math.round(box.budget_mb / 102.4) / 10}G`} required />
+          <Field
+            label="Memory"
+            name="memory"
+            hint={`A size, or auto. The machine has ${gb(box.mem_mb)}.`}
+          >
+            <Input
+              defaultValue={box.budget_auto ? "auto" : `${Math.round(box.budget_mb / 102.4) / 10}G`}
+              required
+            />
           </Field>
         </FormDialog>
       ) : null}

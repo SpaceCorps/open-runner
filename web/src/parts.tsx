@@ -51,7 +51,7 @@ export function Source({ name }: { name: string }) {
   return name ? <Badge variant="outline">{name}</Badge> : <>—</>;
 }
 
-export function Meter(props: { name: string; value: string; part: number; action?: ReactNode }) {
+export function Meter(props: { name: string; value: string; part?: number; action?: ReactNode }) {
   return (
     <Card className="flex flex-col gap-2 p-4">
       <div className="flex min-h-7 items-center justify-between gap-2">
@@ -59,7 +59,9 @@ export function Meter(props: { name: string; value: string; part: number; action
         {props.action}
       </div>
       <span className={typeScale.title}>{props.value}</span>
-      <Progress aria-label={props.name} value={Math.min(100, Math.max(0, props.part * 100))} />
+      {props.part === undefined ? null : (
+        <Progress aria-label={props.name} value={Math.min(100, Math.max(0, props.part * 100))} />
+      )}
     </Card>
   );
 }

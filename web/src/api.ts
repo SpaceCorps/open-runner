@@ -46,6 +46,8 @@ export interface Box {
   disk_mb: number;
   disk_free_mb: number;
   budget_mb: number;
+  /** Jobs start for as long as the machine has room; the budget is only the most for one job. */
+  budget_auto: boolean;
   jobs_mb: number;
 }
 
