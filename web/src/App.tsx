@@ -111,19 +111,28 @@ export function App() {
             ],
           },
         ]}
-        footer={
-          <div className="flex items-center gap-1">
-            <IconButton
-              label={resolvedTheme === "dark" ? "Use light colours" : "Use dark colours"}
-              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+        footer={({ collapsed }) => {
+          // The icon rail only fits one button across, each as big as a navigation button.
+          const button = collapsed
+            ? { className: "size-9!", tooltipSide: "right" as const }
+            : undefined;
+          return (
+            <div
+              className={collapsed ? "flex flex-col items-center gap-1" : "flex items-center gap-1"}
             >
-              {resolvedTheme === "dark" ? <Sun /> : <Moon />}
-            </IconButton>
-            <IconButton label="Sign out" onClick={() => void signOut()}>
-              <LogOut />
-            </IconButton>
-          </div>
-        }
+              <IconButton
+                {...button}
+                label={resolvedTheme === "dark" ? "Use light colours" : "Use dark colours"}
+                onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+              >
+                {resolvedTheme === "dark" ? <Sun /> : <Moon />}
+              </IconButton>
+              <IconButton {...button} label="Sign out" onClick={() => void signOut()}>
+                <LogOut />
+              </IconButton>
+            </div>
+          );
+        }}
         title={
           page === "repos"
             ? "Repositories"
