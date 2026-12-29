@@ -1,4 +1,4 @@
-import type { Overview } from "./api.ts";
+import type { ActionJob, Overview } from "./api.ts";
 import { isActive } from "./format.ts";
 
 /** A line of the jobs table: a job of Open Runner, or one that GitHub Actions runs on this machine. */
@@ -31,8 +31,11 @@ export function lastPart(path: string): string {
   return last === undefined || /^[a-z]:$/i.test(last) ? path : last;
 }
 
-/** All jobs: those that wait or run first, then the newest. */
-export function allJobs({ jobs, runners }: Overview): Row[] {
+/**
+ * All jobs: those that wait or run first, then the newest. `queued` are the GitHub jobs waiting for this machine, the
+ * oldest first.
+ */
+export function allJobs({ jobs, runners }: Overview, queued: ActionJob[] = []): Row[] {
   const own = jobs.map((j): Row => ({
     key: j.id,
     name: j.command,
@@ -62,9 +65,29 @@ export function allJobs({ jobs, runners }: Overview): Row[] {
     started: j.started,
     ended: j.ended,
   }));
+  // GitHub's answer can be a minute old: what a runner has since taken is no longer queued.
+  const taken = new Set(
+    runners.jobs.filter((j) => j.state === "running").map((j) => `${j.repo} ${j.run} ${j.job}`),
+  );
+  const waiting = queued
+    .filter((j) => !taken.has(`${j.repo} ${/\/runs\/(\d+)/.exec(j.url)?.[1]} ${j.job}`))
+    .map((j): Row => ({
+      key: `${j.url} ${j.job}`,
+      name: `${j.workflow} / ${j.job}`,
+      href: j.url,
+      github: true,
+      source: "GitHub Actions",
+      state: "queued",
+      worker: "—",
+      place: repoName(j.repo) || "—",
+      detail: [j.repo, j.branch].filter(Boolean).join(" · "),
+      mem_mb: null,
+      started: null,
+      ended: null,
+    }));
   // A job without a start waits, or never began.
   const rank = (r: Row) => (isActive(r.state) ? 1 : 0);
-  return [...own, ...github].sort(
+  return [...own, ...waiting, ...github].sort(
     (a, b) => rank(b) - rank(a) || (b.started ?? Infinity) - (a.started ?? Infinity) || 0,
   );
 }

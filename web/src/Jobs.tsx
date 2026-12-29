@@ -3,6 +3,7 @@ import {
   Button,
   Card,
   cn,
+  DataTable,
   Field,
   Input,
   Table,
@@ -12,24 +13,136 @@ import {
   TableHeader,
   TableRow,
   typeScale,
+  type DataTableColumn,
 } from "@spacecorps/components/ui";
 import { Trash2 } from "lucide-react";
 
 import { api, type Overview } from "./api.ts";
-import { ago, gb, isActive, took } from "./format.ts";
-import { allJobs } from "./rows.ts";
+import { ago, gb, isActive, took, words } from "./format.ts";
+import type { Row } from "./rows.ts";
 import { Confirm, FormDialog, Meter, Place, Source, State } from "./parts.tsx";
 
-const FEW = 25;
+/** The columns of the jobs table. The less important ones go into a row's details on a narrow screen. */
+function columns(now: number, pool: boolean): DataTableColumn<Row>[] {
+  const seconds = (j: Row) =>
+    j.started === null || (j.github && j.state === "lost") ? null : (j.ended ?? now) - j.started;
+  return [
+    {
+      name: "job",
+      header: "Job",
+      width: "16rem",
+      filter: "text",
+      accessor: (j) => j.name,
+      cell: (_, j) =>
+        j.href ? (
+          <a
+            href={j.href}
+            {...(j.github ? { target: "_blank", rel: "noreferrer" } : {})}
+            title={j.github ? `${j.name}: open on GitHub` : j.name}
+            className={cn(j.github ? typeScale.body : typeScale.code, "block truncate")}
+          >
+            {j.name}
+          </a>
+        ) : (
+          <span className={cn(typeScale.body, "block truncate")}>{j.name}</span>
+        ),
+    },
+    {
+      name: "source",
+      header: "Source",
+      priority: 3,
+      width: "9rem",
+      nowrap: true,
+      filter: "select",
+      accessor: (j) => j.source,
+      cell: (_, j) => <Source name={j.source} />,
+    },
+    {
+      name: "state",
+      header: "State",
+      nowrap: true,
+      width: "7rem",
+      filter: "select",
+      accessor: (j) => words(j.state),
+      cell: (_, j) => <State state={j.state} />,
+    },
+    ...(pool
+      ? [
+          {
+            name: "worker",
+            header: "Worker",
+            nowrap: true,
+            filter: "select" as const,
+            accessor: (j: Row) => j.worker,
+          },
+        ]
+      : []),
+    {
+      name: "place",
+      header: "Repository / folder",
+      priority: 4,
+      width: "10rem",
+      nowrap: true,
+      filter: "text",
+      accessor: (j) => j.place,
+      // So that the owner and the whole path are found too.
+      filterValue: (j) => `${j.place} ${j.detail}`,
+      cell: (_, j) => <Place label={j.place} detail={j.detail} />,
+    },
+    {
+      name: "memory",
+      header: "Memory",
+      priority: 6,
+      nowrap: true,
+      width: "6rem",
+      accessor: (j) => j.mem_mb,
+      filterValue: (j) => (j.mem_mb === null ? "" : gb(j.mem_mb)),
+      cell: (_, j) => (j.mem_mb === null ? "—" : gb(j.mem_mb)),
+    },
+    {
+      name: "took",
+      header: "Took",
+      priority: 2,
+      nowrap: true,
+      width: "5rem",
+      accessor: seconds,
+      filterValue: (j) => (seconds(j) === null ? "" : took(j, now)),
+      cell: (_, j) => (
+        <span className="tabular-nums">{seconds(j) === null ? "" : took(j, now)}</span>
+      ),
+    },
+    {
+      name: "started",
+      header: "Started",
+      priority: 5,
+      nowrap: true,
+      width: "7rem",
+      accessor: (j) => j.started,
+      filterValue: (j) => (j.started === null ? "" : ago(j.started, now)),
+      cell: (_, j) => (j.started === null ? "" : ago(j.started, now)),
+    },
+  ];
+}
 
-export function Jobs({ overview, refresh }: { overview: Overview; refresh: () => Promise<void> }) {
+function openJob(job: Row) {
+  if (!job.href) return;
+  if (job.github) window.open(job.href, "_blank", "noopener,noreferrer");
+  else location.hash = job.href;
+}
+
+export function Jobs(props: {
+  overview: Overview;
+  /** The jobs of the table, those that wait or run first. */
+  rows: Row[];
+  /** Why the queued GitHub jobs can't all be shown, or "". */
+  trouble: string;
+  refresh: () => Promise<void>;
+}) {
+  const { overview, rows, trouble, refresh } = props;
   const { box, jobs } = overview;
   const [open, setOpen] = useState<"budget" | "clean">();
   const close = () => setOpen(undefined);
-  const [all, setAll] = useState(false);
-  const rows = allJobs(overview);
   const running = rows.filter((r) => r.state === "running").length;
-  const offline = overview.runners.runners.filter((r) => !r.online).map((r) => r.name);
   const memory = box.mem_mb - box.mem_free_mb;
   const disk = box.disk_mb - box.disk_free_mb;
 
@@ -128,81 +241,30 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
             </Button>
           ) : null}
         </div>
-        {offline.length > 0 ? (
+        {trouble ? (
           <p className={cn(typeScale.caption, "text-muted-foreground")}>
-            GitHub runner offline: {offline.join(", ")}
+            Queued GitHub jobs may be missing: {trouble}
           </p>
         ) : null}
-        {rows.length === 0 ? (
-          <Card className="p-8 text-center text-muted-foreground">
-            No jobs yet. Start one here, or with <code>open-runner run</code> on the command line.
-          </Card>
-        ) : (
-          <Card>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Job</TableHead>
-                  <TableHead className="max-sm:hidden">Source</TableHead>
-                  <TableHead>State</TableHead>
-                  {box.workers.length > 1 ? <TableHead>Worker</TableHead> : null}
-                  <TableHead className="max-md:hidden">Repository / folder</TableHead>
-                  <TableHead className="max-md:hidden">Memory</TableHead>
-                  <TableHead className="max-sm:hidden">Took</TableHead>
-                  <TableHead className="max-md:hidden">Started</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.slice(0, all ? undefined : FEW).map((j) => (
-                  <TableRow key={j.key} className="relative">
-                    <TableCell className="w-full max-w-0">
-                      {/* The link covers the row, so that all of it can be clicked. */}
-                      {j.href ? (
-                        <a
-                          href={j.href}
-                          {...(j.github ? { target: "_blank", rel: "noreferrer" } : {})}
-                          title={j.github ? `${j.name}: open the log on GitHub` : j.name}
-                          className={cn(
-                            j.github ? typeScale.body : typeScale.code,
-                            "block truncate after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset",
-                          )}
-                        >
-                          {j.name}
-                        </a>
-                      ) : (
-                        <span className={cn(typeScale.body, "block truncate")}>{j.name}</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap max-sm:hidden">
-                      <Source name={j.source} />
-                    </TableCell>
-                    <TableCell>
-                      <State state={j.state} />
-                    </TableCell>
-                    {box.workers.length > 1 ? <TableCell>{j.worker}</TableCell> : null}
-                    <TableCell className="max-md:hidden">
-                      <Place label={j.place} detail={j.detail} href={j.href} />
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap max-md:hidden">
-                      {j.mem_mb === null ? "—" : gb(j.mem_mb)}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums max-sm:hidden">
-                      {j.github && j.state === "lost" ? "" : took(j, box.now)}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap max-md:hidden">
-                      {j.started === null ? "" : ago(j.started, box.now)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-        )}
-        {rows.length > FEW ? (
-          <Button size="sm" variant="ghost" className="self-start" onClick={() => setAll(!all)}>
-            {all ? "Show fewer" : `Show all ${rows.length}`}
-          </Button>
-        ) : null}
+        <DataTable
+          aria-label="Jobs"
+          className="[--sc-data-table-truncate-width:28rem]"
+          columns={columns(box.now, box.workers.length > 1)}
+          rows={rows}
+          getRowId={(j) => j.key}
+          getRowLabel={(j) => j.name}
+          onRowClick={openJob}
+          searchable
+          searchLabel="Search jobs"
+          storageKey="open-runner-jobs"
+          defaultPageSize={25}
+          pageSizeOptions={[25, 50, 100, 500]}
+          emptyState={
+            <span className="text-muted-foreground">
+              No jobs yet. Start one here, or with <code>open-runner run</code> on the command line.
+            </span>
+          }
+        />
       </section>
 
       {open === "budget" ? (

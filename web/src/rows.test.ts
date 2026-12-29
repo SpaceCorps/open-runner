@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 
-import type { Overview } from "./api.ts";
+import type { ActionJob, Overview } from "./api.ts";
 import { allJobs, lastPart } from "./rows.ts";
 
 test("one list: active jobs first, then the newest, whoever made them", () => {
@@ -71,4 +71,24 @@ test("the last part of a path", () => {
     ["", ""],
   ];
   for (const [path = "", last] of cases) expect(lastPart(path)).toBe(last);
+});
+
+test("queued GitHub jobs wait at the top, unless a runner has taken them since", () => {
+  const url = (run: number) => `https://github.com/o/a/actions/runs/${run}/job/1`;
+  const queued = (job: string, run: number) =>
+    ({ repo: "o/a", workflow: "CI", branch: "main", job, url: url(run) }) as ActionJob;
+  const rows = allJobs(
+    {
+      jobs: [],
+      runners: {
+        jobs: [{ job: "taken", repo: "o/a", run: "7", state: "running", started: 5, runner: "r" }],
+      },
+    } as unknown as Overview,
+    [queued("waits", 8), queued("taken", 7)],
+  );
+  expect(rows.map((r) => [r.name, r.state])).toEqual([
+    ["CI / waits", "queued"],
+    ["taken", "running"],
+  ]);
+  expect(rows[0]).toMatchObject({ place: "a", detail: "o/a · main", href: url(8) });
 });

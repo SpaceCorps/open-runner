@@ -191,6 +191,9 @@ struct RunArgs {
     /// Environment variable, KEY=VALUE, or KEY to pass on its value here (repeatable)
     #[arg(short, long)]
     env: Vec<String>,
+    /// Queue the job even when more jobs wait than max_queued in your settings allows
+    #[arg(long)]
+    queue: bool,
     /// Send .git as well
     #[arg(long, conflicts_with = "repo")]
     git: bool,
@@ -207,7 +210,7 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("open-runner: {e:#}");
-            ExitCode::from(125)
+            ExitCode::from(if e.is::<jobs::Refused>() { jobs::REFUSED } else { 125 })
         }
     }
 }
@@ -384,7 +387,8 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
             Source::Folder(&cwd)
         }
     };
-    let spec = Spec::new(options, &config)?;
+    let mut spec = Spec::new(options, &config)?;
+    spec.max_queued = config.max_queued.filter(|_| !args.queue);
     let origin = match source {
         Source::Folder(folder) => origin::Origin::of_folder(jobs::this_computer(), folder),
         // The folder we are in has nothing to do with a job on the box's repository.
