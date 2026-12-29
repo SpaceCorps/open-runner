@@ -31,6 +31,16 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verify_windows(binary):
+    # Windows PowerShell may inherit incompatible PowerShell 7 modules.
+    os.environ["OPEN_RUNNER_SIGNED_EXE"] = str(binary)
+    run("powershell.exe", "-NoProfile", "-Command",
+        "$ErrorActionPreference='Stop'; $env:PSModulePath=$PSHOME+'\\Modules'; "
+        "$s=Get-AuthenticodeSignature -LiteralPath $env:OPEN_RUNNER_SIGNED_EXE; "
+        "if ($s.Status -ne 'Valid' -or !$s.TimeStamperCertificate -or "
+        "$s.SignerCertificate.GetNameInfo('SimpleName',$false) -ne 'SpaceCorps Technology AB') {exit 1}")
+
+
 def build_and_sign_mac(source, binary, host, tag):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*", host), "Use an SSH host alias")
     remote = output("ssh", host, "mktemp -d /tmp/open-runner-sign.XXXXXXXX")
@@ -81,11 +91,7 @@ def publish(tag, run_id, folder):
                 binary.write_bytes(z.read(member))
             run(bash, signer, binary.as_posix())
             run(bash, signer, "--verify-only", binary.as_posix())
-            os.environ["OPEN_RUNNER_SIGNED_EXE"] = str(binary)
-            run("powershell.exe", "-NoProfile", "-Command",
-                "$s=Get-AuthenticodeSignature -LiteralPath $env:OPEN_RUNNER_SIGNED_EXE; "
-                "if ($s.Status -ne 'Valid' -or !$s.TimeStamperCertificate -or "
-                "$s.SignerCertificate.GetNameInfo('SimpleName',$false) -ne 'SpaceCorps Technology AB') {exit 1}")
+            verify_windows(binary)
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
                 z.write(binary, member)
                 for doc in docs:
