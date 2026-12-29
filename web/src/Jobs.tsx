@@ -17,13 +17,18 @@ import { Trash2 } from "lucide-react";
 
 import { api, type Overview } from "./api.ts";
 import { ago, gb, isActive, took } from "./format.ts";
-import { RunnerJobs } from "./RunnerJobs.tsx";
+import { allJobs } from "./rows.ts";
 import { Confirm, FormDialog, Meter, Source, State } from "./parts.tsx";
+
+const FEW = 25;
 
 export function Jobs({ overview, refresh }: { overview: Overview; refresh: () => Promise<void> }) {
   const { box, jobs } = overview;
   const [open, setOpen] = useState<"budget" | "clean">();
   const close = () => setOpen(undefined);
+  const [all, setAll] = useState(false);
+  const rows = allJobs(overview);
+  const offline = overview.runners.runners.filter((r) => !r.online).map((r) => r.name);
   const memory = box.mem_mb - box.mem_free_mb;
   const disk = box.disk_mb - box.disk_free_mb;
 
@@ -105,8 +110,6 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
         </section>
       ) : null}
 
-      <RunnerJobs runners={overview.runners} now={box.now} />
-
       <section aria-labelledby="jobs" className="flex flex-col gap-3">
         <div className="flex min-h-9 items-center justify-between">
           <h2 id="jobs" className={typeScale.section}>
@@ -119,7 +122,12 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
             </Button>
           ) : null}
         </div>
-        {jobs.length === 0 ? (
+        {offline.length > 0 ? (
+          <p className={cn(typeScale.caption, "text-muted-foreground")}>
+            GitHub runner offline: {offline.join(", ")}
+          </p>
+        ) : null}
+        {rows.length === 0 ? (
           <Card className="p-8 text-center text-muted-foreground">
             No jobs yet. Start one here, or with <code>open-runner run</code> on the command line.
           </Card>
@@ -128,7 +136,7 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Command</TableHead>
+                  <TableHead>Job</TableHead>
                   <TableHead className="max-sm:hidden">Source</TableHead>
                   <TableHead>State</TableHead>
                   {box.workers.length > 1 ? <TableHead>Worker</TableHead> : null}
@@ -139,20 +147,25 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {jobs.map((j) => (
-                  <TableRow key={j.id} className="relative">
+                {rows.slice(0, all ? undefined : FEW).map((j) => (
+                  <TableRow key={j.key} className="relative">
                     <TableCell className="w-full max-w-0">
                       {/* The link covers the row, so that all of it can be clicked. */}
-                      <a
-                        href={`#/jobs/${j.id}`}
-                        title={j.command}
-                        className={cn(
-                          typeScale.code,
-                          "block truncate after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset",
-                        )}
-                      >
-                        {j.command}
-                      </a>
+                      {j.href ? (
+                        <a
+                          href={j.href}
+                          {...(j.github ? { target: "_blank", rel: "noreferrer" } : {})}
+                          title={j.github ? `${j.name}: open the log on GitHub` : j.name}
+                          className={cn(
+                            j.github ? typeScale.body : typeScale.code,
+                            "block truncate after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset",
+                          )}
+                        >
+                          {j.name}
+                        </a>
+                      ) : (
+                        <span className={cn(typeScale.body, "block truncate")}>{j.name}</span>
+                      )}
                     </TableCell>
                     <TableCell className="whitespace-nowrap max-sm:hidden">
                       <Source name={j.source} />
@@ -160,17 +173,15 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
                     <TableCell>
                       <State state={j.state} />
                     </TableCell>
-                    {box.workers.length > 1 ? (
-                      <TableCell>
-                        {j.worker ?? (j.requested_worker === "any" ? "—" : j.requested_worker)}
-                      </TableCell>
-                    ) : null}
-                    <TableCell className="whitespace-nowrap max-md:hidden">{j.project}</TableCell>
+                    {box.workers.length > 1 ? <TableCell>{j.worker}</TableCell> : null}
+                    <TableCell className="whitespace-nowrap max-md:hidden" title={j.detail}>
+                      {j.project}
+                    </TableCell>
                     <TableCell className="whitespace-nowrap max-md:hidden">
-                      {gb(j.mem_mb)}
+                      {j.mem_mb === null ? "—" : gb(j.mem_mb)}
                     </TableCell>
                     <TableCell className="whitespace-nowrap tabular-nums max-sm:hidden">
-                      {took(j, box.now)}
+                      {j.github && j.state === "lost" ? "" : took(j, box.now)}
                     </TableCell>
                     <TableCell className="whitespace-nowrap max-md:hidden">
                       {j.started === null ? "" : ago(j.started, box.now)}
@@ -181,6 +192,11 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
             </Table>
           </Card>
         )}
+        {rows.length > FEW ? (
+          <Button size="sm" variant="ghost" className="self-start" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${rows.length}`}
+          </Button>
+        ) : null}
       </section>
 
       {open === "budget" ? (
@@ -209,7 +225,8 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
             await refresh();
           }}
         >
-          Every job that has ended goes, with its log and results. Caches stay.
+          Every job that has ended goes, with its log and results. Caches and GitHub Actions jobs
+          stay.
         </Confirm>
       ) : null}
     </div>

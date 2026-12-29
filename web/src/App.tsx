@@ -6,6 +6,7 @@ import { FolderGit2, ListVideo, LogOut, Moon, Plus, Sun, Workflow } from "lucide
 import { Actions } from "./Actions.tsx";
 import { api, SignedOut, type Overview } from "./api.ts";
 import { isActive } from "./format.ts";
+import { allJobs } from "./rows.ts";
 import { JobPage } from "./JobPage.tsx";
 import { Jobs } from "./Jobs.tsx";
 import { Login } from "./Login.tsx";
@@ -69,7 +70,7 @@ export function App() {
 
   const id = /^#\/jobs\/([\w-]+)$/.exec(hash)?.[1];
   const page = hash === "#/repos" ? "repos" : hash === "#/actions" ? "actions" : "jobs";
-  const active = overview?.jobs.filter((j) => isActive(j.state)).length;
+  const active = overview && allJobs(overview).filter((j) => isActive(j.state)).length;
   const signOut = async () => {
     await api.logout().catch(() => undefined);
     setOverview(undefined);
