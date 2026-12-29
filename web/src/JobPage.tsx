@@ -84,6 +84,8 @@ export function JobPage(props: { id: string; overview: Overview; refresh: () => 
   const facts: [string, string][] = [
     ["Project", job.commit ? `${job.project} at ${job.commit.slice(0, 10)}` : job.project],
     ["Took", took(job, overview.box.now)],
+    ["Worker", job.worker ?? "Unassigned"],
+    ["Requested", `worker ${job.requested_worker}, OS ${job.os}, arch ${job.arch}`],
     ["Image", job.image],
     [
       "Limits",
@@ -157,7 +159,7 @@ export function JobPage(props: { id: string; overview: Overview; refresh: () => 
         {empty ? (
           <p className="absolute top-3 left-4 font-mono text-sm text-zinc-400">
             {job.state === "queued"
-              ? "Waiting for free memory."
+              ? "Waiting for a compatible worker with free capacity."
               : isActive(job.state)
                 ? "No output yet."
                 : "This job printed nothing."}

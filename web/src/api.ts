@@ -3,6 +3,10 @@
 export interface Job {
   id: string;
   state: string;
+  worker: string | null;
+  requested_worker: string;
+  os: string;
+  arch: string;
   exit: number | null;
   started: number | null;
   ended: number | null;
@@ -18,7 +22,20 @@ export interface Job {
   command: string;
 }
 
+export interface Worker {
+  name: string;
+  online: boolean;
+  os: string;
+  arch: string;
+  threads: number;
+  budget_mb: number;
+  disk_free_mb: number;
+  jobs_mb: number;
+  jobs_cpu: number;
+}
+
 export interface Box {
+  workers: Worker[];
   now: number;
   load: number;
   threads: number;
@@ -64,6 +81,9 @@ export interface JobOptions {
   cache: string[];
   env: string[];
   image?: string;
+  os?: string;
+  arch?: string;
+  worker?: string;
   cpu?: number;
   mem?: string;
   disk?: string;

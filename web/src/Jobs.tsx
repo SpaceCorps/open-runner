@@ -40,7 +40,7 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
           part={memory / box.mem_mb}
         />
         <Meter
-          name="Promised to jobs"
+          name={box.workers.length > 1 ? "Reserved locally" : "Promised to jobs"}
           value={`${gb(box.jobs_mb)} of ${gb(box.budget_mb)}`}
           part={box.jobs_mb / box.budget_mb}
           action={
@@ -51,6 +51,58 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
         />
         <Meter name="Disk" value={`${gb(disk)} of ${gb(box.disk_mb)}`} part={disk / box.disk_mb} />
       </section>
+
+      {box.workers.length > 1 ? (
+        <section aria-labelledby="workers" className="flex flex-col gap-3">
+          <h2 id="workers" className={typeScale.section}>
+            Workers
+          </h2>
+          <Card>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Host OS</TableHead>
+                  <TableHead className="max-sm:hidden">Architecture</TableHead>
+                  <TableHead className="max-md:hidden">CPU reserved</TableHead>
+                  <TableHead>Memory reserved</TableHead>
+                  <TableHead className="max-md:hidden">Free disk</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {box.workers.map((w) => (
+                  <TableRow key={w.name}>
+                    <TableCell className="font-medium">{w.name}</TableCell>
+                    <TableCell>
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className={cn(
+                            "size-2 rounded-full",
+                            w.online ? "bg-emerald-500" : "bg-muted-foreground",
+                          )}
+                        />
+                        {w.online ? "Online" : "Offline"}
+                      </span>
+                    </TableCell>
+                    <TableCell>{w.os}</TableCell>
+                    <TableCell className="max-sm:hidden">{w.arch}</TableCell>
+                    <TableCell className="max-md:hidden">
+                      {Number(w.jobs_cpu.toFixed(2))} of {w.threads}
+                    </TableCell>
+                    <TableCell>
+                      {gb(w.jobs_mb)} of {gb(w.budget_mb)}
+                    </TableCell>
+                    <TableCell className="max-md:hidden">
+                      {w.online ? gb(w.disk_free_mb) : "—"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
+        </section>
+      ) : null}
 
       <section aria-labelledby="jobs" className="flex flex-col gap-3">
         <div className="flex min-h-9 items-center justify-between">
@@ -75,6 +127,7 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
                 <TableRow>
                   <TableHead>Command</TableHead>
                   <TableHead>State</TableHead>
+                  {box.workers.length > 1 ? <TableHead>Worker</TableHead> : null}
                   <TableHead className="max-md:hidden">Project</TableHead>
                   <TableHead className="max-md:hidden">Memory</TableHead>
                   <TableHead className="max-sm:hidden">Took</TableHead>
@@ -100,6 +153,11 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
                     <TableCell>
                       <State state={j.state} />
                     </TableCell>
+                    {box.workers.length > 1 ? (
+                      <TableCell>
+                        {j.worker ?? (j.requested_worker === "any" ? "—" : j.requested_worker)}
+                      </TableCell>
+                    ) : null}
                     <TableCell className="whitespace-nowrap max-md:hidden">{j.project}</TableCell>
                     <TableCell className="whitespace-nowrap max-md:hidden">
                       {gb(j.mem_mb)}
@@ -121,7 +179,7 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
       {open === "budget" ? (
         <FormDialog
           title="Memory for jobs"
-          description="All running jobs together stay under this. A job that doesn't fit waits."
+          description="Running jobs on the coordinator stay under this. A job that doesn't fit waits."
           button="Save"
           close={close}
           submit={async (form) => {
