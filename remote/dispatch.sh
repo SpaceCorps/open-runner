@@ -150,6 +150,8 @@ dispatch() {
         fi
         sleep 1
     done
+    # What the job used was measured on the worker.
+    [ "$outcome" = lost ] || worker_ssh "$address" "$remote"'cat usage 2>/dev/null || :' </dev/null > usage 2>> log || :
     if [ -s outs ] && [ "$outcome" != lost ]; then
         mkdir -p results
         if ! worker_ssh "$address" "$remote"'[ -d results ] || mkdir results; tar -cf - -C results .' </dev/null |

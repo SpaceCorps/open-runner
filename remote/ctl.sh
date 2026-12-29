@@ -71,14 +71,13 @@ need_project() {
 conf() { # project, url, limit
     printf "URL='%s'\nLIMIT_MB=%s\n" "$2" "$3" > "$root/projects/$1/conf.new" && mv "$root/projects/$1/conf.new" "$root/projects/$1/conf"
 }
-url_of() { (URL=; [ ! -f "$root/projects/$1/conf" ] || . "$root/projects/$1/conf"; echo "$URL"); }
 
 # git that fails instead of asking for a password.
 quiet_git() { GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new' git "$@"; }
 
 # GitHub Actions runners that are services here, and their jobs of the last week, from the system log. See runners::parse.
 # Without the right to read that log (group adm or systemd-journal) there are no jobs.
-runners() {
+runners() { # since when; "usage" to add what the hooks measured
     command -v journalctl >/dev/null || return 0
     # What a queued job of GitHub Actions must ask for to run here.
     printf 'box\t%s\t%s\n' "$(uname -n)" "$(uname -m)"
@@ -93,10 +92,21 @@ runners() {
         name=${name##*.}
         printf 'runner\t%s\t%s\t%s\n' "$name" "$active" "$scope"
         {
-            journalctl -q -u "$unit" --since=-7days -o short-unix --no-pager --grep='Z: (Running job: |Job .* completed with result: )'
-            journalctl -q -t open-runner-ci --since=-7days -o short-unix --no-pager --grep="^$name \\| "
+            [ "${2:-}" != usage ] || journalctl -q -t open-runner-cost --since="$1" -o short-unix --no-pager --grep="^$name \\| "
+            journalctl -q -u "$unit" --since="$1" -o short-unix --no-pager --grep='Z: (Running job: |Job .* completed with result: )'
+            journalctl -q -t open-runner-ci --since="$1" -o short-unix --no-pager --grep="^$name \\| "
         } 2>/dev/null | LC_ALL=C sort -n | awk -v runner="$name" -v active="$active" '
-            function put(end, result) { if (job != "") printf "job\t%s\t%d\t%s\t%s\t%s\t%s\n", runner, start, end, result, info, job; job = "" }
+            function put(end, result) {
+                if (job != "") printf "job\t%s\t%d\t%s\t%s\t%s\t%s\n", runner, start, end, result, info, job
+                if (job != "" && used != "") printf "used\t%s\t%d\t%s\n", runner, start, used
+                job = ""; used = ""
+            }
+            / open-runner-cost(\[[0-9]+\])?: / {
+                sub(/^.*open-runner-cost(\[[0-9]+\])?: [^ ]* \| /, "")
+                sub(/ \| /, "\t")
+                if (job != "") used = $0
+                next
+            }
             BEGIN { none = "\t\t\t"; info = none }
             / open-runner-ci(\[[0-9]+\])?: / {
                 sub(/^.*open-runner-ci(\[[0-9]+\])?: [^ ]* \| /, "")
@@ -108,6 +118,40 @@ runners() {
             { end = int($1); sub(/^.* completed with result: /, ""); put(end, $0) }
             END { put("", active == "active" ? "running" : "lost") }'
     done
+}
+
+# Brings the history up to date and prints it: the jobs that ended and are still here, and those of the GitHub runners
+# in the system log. All of that log the first time, then from a day before the last look.
+collect_history() {
+    mkdir -p "$root/history"
+    for d in "$jobs"/*/; do
+        d=${d%/}
+        [ -f "$d/meta" ] && [ ! -f "$root/history/${d##*/}" ] && ended "$d" && remember "$d"
+    done
+    since=@0
+    [ ! -f "$root/history/.collected" ] || since=@$(($(stat -c %Y "$root/history/.collected") - 86400))
+    now=$(date +%s)
+    runners "$since" usage | awk -F '\t' '
+        $1 == "job" && $4 != "" { key[++n] = $2 FS $3; line[$2 FS $3] = $0 }
+        $1 == "used" { used[$2 FS $3] = $4 FS $5 }
+        END { for (i = 1; i <= n; i++) { k = key[i]; print line[k] FS (k in used ? used[k] : FS) } }' |
+        while IFS= read -r row; do
+            printf '%s\n' "$row" | awk -F '\t' '{
+                id = "gh-" $2 "-" $3; gsub(/[^A-Za-z0-9._-]/, "_", id)
+                title = $9 == "" ? $10 : $9 " / " $10
+                state = $5 == "Succeeded" ? "done" : $5 == "Canceled" ? "cancelled" : tolower($5)
+                OFS = FS
+                print id, "github", $6, "", state, $3, $4, "", $11, $12, $2, title
+            }' > "$root/history/.row"
+            IFS=$(printf '\t') read -r id _ < "$root/history/.row"
+            # A measured line is never replaced by an estimate: the log may no longer have what the hook said.
+            old=$root/history/$id
+            if [ -f "$old" ] && [ -n "$(cut -f9 "$old")" ] && [ -z "$(cut -f9 "$root/history/.row")" ]; then continue; fi
+            mv "$root/history/.row" "$old"
+        done
+    rm -f "$root/history/.row"
+    touch -d "@$now" "$root/history/.collected"
+    find "$root/history" -maxdepth 1 -type f ! -name '.*' -exec cat {} + | tr '\r' ' '
 }
 
 # What RustTaskManager's command line tool says about one machine, as one JSON object. Read only. The machine needs "rtm"
@@ -167,7 +211,8 @@ case $cmd in
             cat "$dir/refused"
             wipe "$dir"
         fi ;;
-    runners) runners ;;
+    runners) runners -7days ;;
+    history) collect_history ;;
     tasks) tasks "$1" ;;
     status)
         find_job "$1"
