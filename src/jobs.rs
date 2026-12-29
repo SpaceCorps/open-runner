@@ -47,7 +47,33 @@ pub struct Spec {
     pub env: String,
     pub git: bool,
     pub command: Vec<String>,
+    /// Don't join a queue of more than this many jobs.
+    pub max_queued: Option<u32>,
 }
+
+/// The exit code of "run" when the queue is too long and nothing was submitted.
+pub const REFUSED: u8 = 75;
+
+/// Why nothing was submitted: this many jobs are queued.
+#[derive(Debug)]
+pub struct Refused {
+    pub queued: u32,
+    pub max: u32,
+    pub host: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { queued, max, host } = self;
+        write!(
+            f,
+            "not submitted: {queued} job(s) already queued on {host} (max_queued = {max}). \
+             Run the command on this computer instead, or add --queue to queue it anyway."
+        )
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// Selectors match registered capabilities only. They are never connection addresses.
 fn selector(value: Option<String>, default: &Option<String>) -> Result<String> {
@@ -99,6 +125,7 @@ impl Spec {
             env: env_file(config.env.iter().chain(&options.env))?,
             git: options.git,
             command: options.command,
+            max_queued: None,
         })
     }
 }
@@ -174,7 +201,7 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, sender: 
     }
     script.push('\n');
 
-    let meta = format!(
+    let mut meta = format!(
         "ID={id}\nWANT_OS={}\nWANT_ARCH={}\nWANT_WORKER={}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nCOMMIT={}\nSOURCE={}\nTITLE={}\n",
         spec.os,
         spec.arch,
@@ -190,6 +217,23 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, sender: 
         quote(&sender.replace(|c: char| c.is_control(), " ")),
         quote(&title),
     );
+
+    if let Some(max) = spec.max_queued {
+        // Asked before anything is sent. The box decides again when the job is there, for those who ask at once.
+        let answer = host.ctl(&[
+            "room",
+            &max.to_string(),
+            &id,
+            &spec.mem_mb.to_string(),
+            &spec.cpu.to_string(),
+            &spec.priority.rank().to_string(),
+            &spec.os,
+            &spec.arch,
+            &spec.worker,
+        ])?;
+        refused(host, max, &answer)?;
+        meta.push_str(&format!("MAX_QUEUED={max}\n"));
+    }
 
     let sent = upload::send(
         host,
@@ -214,7 +258,28 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, sender: 
         ],
     )?;
     host.start(&id)?;
+    if let Some(max) = spec.max_queued {
+        let answer = host
+            .ctl(&["admission", &id])
+            .with_context(|| format!("can't tell whether {id} was accepted; see: open-runner list"))?;
+        refused(host, max, &answer)?;
+    }
     Ok((id, sent))
+}
+
+/// The box answers with the number of queued jobs when it won't take another one, and else with nothing.
+fn refused(host: &Host, max: u32, answer: &str) -> Result<()> {
+    match answer.trim() {
+        "" => Ok(()),
+        n => Err(Refused {
+            queued: n
+                .parse()
+                .with_context(|| format!("the box gave an answer that makes no sense: {n:?}"))?,
+            max,
+            host: host.name().to_string(),
+        }
+        .into()),
+    }
 }
 
 /// A job as the box describes it. Times are in Unix seconds.

@@ -10,6 +10,18 @@ cpu_free() {
     awk -v threads="$(nproc)" '{ exit !($1 < threads*0.9) }' /proc/loadavg
 }
 
+# Sets $queued to how many jobs other than $job are queued. True when that is more than $1.
+too_many_queued() {
+    queued=0
+    for d in "$root"/jobs/*/; do
+        d=${d%/}
+        if [ "$d" != "$job" ] && [ "$(cat "$d/state" 2>/dev/null)" = queued ] && alive "$d"; then
+            queued=$((queued + 1))
+        fi
+    done
+    [ "$queued" -gt "$1" ]
+}
+
 # Called with the coordinator lock held. Reservations live on the job, so a
 # second supervisor cannot claim the same capacity before the first upload.
 choose_worker() {

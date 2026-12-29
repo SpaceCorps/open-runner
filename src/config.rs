@@ -46,6 +46,8 @@ pub struct Config {
     pub env: Vec<String>,
     /// Repositories ("owner/name") whose GitHub Actions jobs are shown.
     pub actions: Vec<String>,
+    /// "run" refuses to add to a queue of more than this many jobs. Not set: it always queues.
+    pub max_queued: Option<u32>,
 }
 
 impl Config {
@@ -77,6 +79,8 @@ impl Config {
         );
         // Nor what this computer's GitHub token is used to read.
         ensure!(own.actions.is_empty(), "open-runner.toml can't set actions");
+        // Nor whether this person's jobs may pile up in the queue.
+        ensure!(own.max_queued.is_none(), "open-runner.toml can't set max_queued");
         // Nor may it ask for a secret from this computer by name.
         if let Some(v) = own.env.iter().find(|v| !v.contains('=')) {
             bail!("open-runner.toml can't pass on {v} from this computer: use --env {v}");
@@ -97,6 +101,7 @@ impl Config {
             cache: list(own.cache, user.cache),
             env: list(own.env, user.env),
             actions: user.actions,
+            max_queued: user.max_queued,
         })
     }
 
@@ -185,7 +190,12 @@ mod tests {
 
     #[test]
     fn a_project_cannot_choose_the_host_or_take_a_secret() {
-        for bad in ["host = \"evil\"", "env = [\"HOME\"]", "actions = [\"a/b\"]"] {
+        for bad in [
+            "host = \"evil\"",
+            "env = [\"HOME\"]",
+            "actions = [\"a/b\"]",
+            "max_queued = 9",
+        ] {
             assert!(Config::default().with_project(bad).is_err(), "{bad}");
         }
     }

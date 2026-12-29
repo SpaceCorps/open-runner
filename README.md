@@ -81,6 +81,21 @@ open-runner check
 open-runner budget 12G      # the memory all jobs together may use, or "auto": see "How the limits work"
 ```
 
+### Don't pile up a queue
+
+With `max_queued` in `~/.config/open-runner/config.toml`, `open-runner run` refuses to submit when the job would
+have to wait and more than that many jobs are queued on the box already:
+
+```toml
+max_queued = 0     # run only if it starts now, or nothing else is waiting
+```
+
+Nothing is submitted then. The exit code is **75**, and the message says how many jobs are queued, so run the command
+on your own computer instead, or add `--queue` to queue it anyway. A job that can start at once is always accepted,
+and the box decides under its lock, so many clients that submit at the same moment can't all get in. The queue itself
+is not changed. Without `max_queued` every job is queued, as before. A project's `open-runner.toml` can't set it, the
+web page is not bound by it, and a job's own exit code 75 is passed on like any other.
+
 ## One queue for several machines
 
 Keep the same `host` on every client. That Linux box coordinates all jobs and runs jobs itself as
