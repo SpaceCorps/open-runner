@@ -45,14 +45,17 @@ impl Host {
             Some(host) => {
                 let mut c = Command::new("ssh");
                 c.args(["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15"]);
-                c.args([
-                    "-o",
-                    "ControlMaster=auto",
-                    "-o",
-                    "ControlPath=~/.ssh/open-runner-%C",
-                    "-o",
-                    "ControlPersist=60",
-                ]);
+                // On Windows ssh cannot share a connection: it breaks off as soon as a folder is sent.
+                if cfg!(unix) {
+                    c.args([
+                        "-o",
+                        "ControlMaster=auto",
+                        "-o",
+                        "ControlPath=~/.ssh/open-runner-%C",
+                        "-o",
+                        "ControlPersist=60",
+                    ]);
+                }
                 c.args(["--", host, script]);
                 c
             }
