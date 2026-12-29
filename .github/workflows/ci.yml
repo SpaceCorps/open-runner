@@ -45,6 +45,8 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked
+      # Pull first so Docker's progress stays out of the job output under test.
+      - run: docker pull debian:stable-slim
       - run: tests/e2e.sh
         env:
           OPEN_RUNNER_HOST: local
