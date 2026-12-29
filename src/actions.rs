@@ -251,9 +251,13 @@ fn token() -> Result<String> {
         }
     };
     let token = token.trim().to_string();
+    ensure!(
+        !token.is_empty(),
+        "there is no GitHub token yet: the file github-token in the settings folder is empty"
+    );
     // It is written into curl's settings, so only the characters that tokens have.
     ensure!(
-        !token.is_empty() && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+        token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
         "the GitHub token is not right"
     );
     Ok(token)

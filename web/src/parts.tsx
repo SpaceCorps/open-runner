@@ -46,6 +46,11 @@ export function State({ state, exit }: { state: string; exit?: number | null }) 
   );
 }
 
+/** Who created a job. */
+export function Source({ name }: { name: string }) {
+  return name ? <Badge variant="outline">{name}</Badge> : <>—</>;
+}
+
 export function Meter(props: { name: string; value: string; part: number; action?: ReactNode }) {
   return (
     <Card className="flex flex-col gap-2 p-4">

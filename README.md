@@ -159,6 +159,18 @@ job, and those of each repository's 10 newest runs, with the branch, runner, wai
 Do this on the computer that serves the page or runs the command. It needs `curl`. The token never reaches the browser.
 GitHub is asked at most once a minute. One token covers the repositories of one owner.
 
+### GitHub runners on the box
+
+If [self-hosted runners](https://docs.github.com/actions/hosting-your-own-runners) are services on the box, the start page
+lists their jobs of the last week too. No token is needed: they come from the system log, which the user must be able to read
+(group `adm` or `systemd-journal`). That log lacks the repository. To show it, with a link to the full log on GitHub, save this
+as a script and name it in the runner's `.env` as `ACTIONS_RUNNER_HOOK_JOB_STARTED=/path/to/job-started.sh`:
+
+```sh
+#!/bin/sh
+logger -t open-runner-ci "$RUNNER_NAME | $GITHUB_REPOSITORY | $GITHUB_RUN_ID | ${GITHUB_HEAD_REF:-$GITHUB_REF_NAME} | $GITHUB_WORKFLOW"
+```
+
 ## Settings
 
 `open-runner.toml` in a project, or `~/.config/open-runner/config.toml` for all of them. Options on

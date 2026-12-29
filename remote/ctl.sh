@@ -28,10 +28,11 @@ list() {
         d=${d%/}
         [ -f "$d/meta" ] || continue
         (
+            SOURCE=
             . "$d/meta"
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
                 "$(cat "$d/started" 2>/dev/null)" "$(cat "$d/ended" 2>/dev/null)" "$CPU" "$MEM_MB" "$DISK_MB" "$TIMEOUT" "$PRIORITY" \
-                "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$TITLE"
+                "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$TITLE"
         )
     done
 }
@@ -72,6 +73,32 @@ url_of() { (URL=; [ ! -f "$root/projects/$1/conf" ] || . "$root/projects/$1/conf
 # git that fails instead of asking for a password.
 quiet_git() { GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new' git "$@"; }
 
+# GitHub Actions runners that are services here, and their jobs of the last week, from the system log. See runners::parse.
+# Without the right to read that log (group adm or systemd-journal) there are no jobs.
+runners() {
+    command -v journalctl >/dev/null || return 0
+    systemctl list-units --all --plain --no-legend 'actions.runner.*' 2>/dev/null | while read -r unit _ active _; do
+        name=${unit%.service}
+        name=${name##*.}
+        printf 'runner\t%s\t%s\n' "$name" "$active"
+        {
+            journalctl -q -u "$unit" --since=-7days -o short-unix --no-pager --grep='Z: (Running job: |Job .* completed with result: )'
+            journalctl -q -t open-runner-ci --since=-7days -o short-unix --no-pager --grep="^$name \\| "
+        } 2>/dev/null | LC_ALL=C sort -n | awk -v runner="$name" -v active="$active" '
+            function put(end, result) { if (job != "") printf "job\t%s\t%d\t%s\t%s\t%s\t%s\n", runner, start, end, result, info, job; job = "" }
+            BEGIN { none = "\t\t\t"; info = none }
+            / open-runner-ci(\[[0-9]+\])?: / {
+                sub(/^.*open-runner-ci(\[[0-9]+\])?: [^ ]* \| /, "")
+                for (i = 0; i < 3; i++) sub(/ \| /, "\t")
+                if (job != "") info = $0
+                next
+            }
+            /Z: Running job: / { put("", "lost"); start = $1; info = none; sub(/^.*Z: Running job: /, ""); job = $0; next }
+            { end = int($1); sub(/^.* completed with result: /, ""); put(end, $0) }
+            END { put("", active == "active" ? "running" : "lost") }'
+    done
+}
+
 cmd=$1
 shift
 case $cmd in
@@ -80,6 +107,7 @@ case $cmd in
     worker-remove) unregister "$1" ;;
     overview) refresh_workers; box; workers; echo; list ;;
     box) box ;;
+    runners) runners ;;
     status)
         find_job "$1"
         printf '%s\t%s\t%s\n' "$found" "$(state "$dir")" "$(cat "$dir/exit" 2>/dev/null || echo -)" ;;
