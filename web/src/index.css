@@ -6,6 +6,8 @@
 
 /* The built page is committed; its own classes must not feed the next build, or two builds differ. */
 @source not "../dist";
+/* The components bring class names of their own, which are only generated when their files are scanned. */
+@source "../node_modules/@spacecorps/components/dist";
 
 html,
 body,
