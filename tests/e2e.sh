@@ -144,6 +144,17 @@ ok "no container is left" "$left" 0
 # Nothing of ours runs, so this one starts however busy the CPU is.
 d=$("$run" run -d "${small[@]}" -- 'sleep 60' 2>/dev/null); until_state "$d" running
 ok "automatic budget: the first job starts" "$(state "$d")" running
-"$run" cancel "$d" >/dev/null; until_state "$d" cancelled; "$run" clean >/dev/null
+"$run" cancel "$d" >/dev/null; until_state "$d" cancelled
+# --mem is what is set aside, not a wall. The ceiling is made small here, so that the machine is never filled.
+had=$(on_box 'cat "$HOME/.open-runner/job_max_mb" 2>/dev/null')
+on_box 'echo 800 > "$HOME/.open-runner/job_max_mb"'
+grow='head -c 400M /dev/zero | tail >/dev/null'
+"$run" run "${small[@]}" -- "$grow" > soft.log 2>&1; ok "automatic budget: a job may grow past --mem" $? 0
+"$run" run "${small[@]}" -e OPEN_RUNNER_HARD_MEM=1 -- "$grow" > soft.log 2>&1
+ok "automatic budget: a hard limit can be asked for" "$(grep -c 'its limit is 256 MB' soft.log)" 1
+"$run" run "${small[@]}" -- 'tail /dev/zero' > soft.log 2>&1
+ok "automatic budget: a job can't take everything" "$(grep -c 'may use up to 800 MB' soft.log)" 1
+if [ -n "$had" ]; then on_box "echo $had > \"\$HOME/.open-runner/job_max_mb\""; else on_box 'rm "$HOME/.open-runner/job_max_mb"'; fi
+"$run" clean >/dev/null
 "$run" budget "$old" >/dev/null
 [ $fails = 0 ] && echo "all good" || { echo "$fails failed"; exit 1; }
