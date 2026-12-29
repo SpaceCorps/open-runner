@@ -19,6 +19,8 @@ export interface Job {
   project: string;
   /** Empty for a job on a folder that was sent. */
   commit: string;
+  /** The computer that sent it, or "web page". Empty for a job from before this was kept. */
+  source: string;
   command: string;
 }
 

@@ -376,7 +376,7 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
         }
     };
     let spec = Spec::new(options, &config)?;
-    let (id, sent) = jobs::submit(host, &spec, &source, &project)?;
+    let (id, sent) = jobs::submit(host, &spec, &source, &project, &jobs::this_computer())?;
     match source {
         Source::Commit(c) => eprintln!("open-runner: {id} ({project} at {})", &c[..10]),
         Source::Folder(_) => {

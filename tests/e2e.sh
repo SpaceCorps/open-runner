@@ -107,7 +107,9 @@ for _ in 1 2 3 4 5; do login ada nope >/dev/null; done; ok "web: guessing is slo
 ok "machine-readable list" "$("$run" list --json | grep -c "\"id\": \"$w\"")" 1
 ok "status" "$("$run" status | grep -c 'of 0.6 GB of their memory budget')" 1
 
-[ -z "$(docker ps -aq --filter label=open-runner 2>/dev/null)" ]; ok "no container is left" $? 0
+# Only those of these jobs: the box may be running others.
+left=$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -cFx -f <("$run" list | awk 'NR > 1 { print "open-runner-" $1 }'))
+ok "no container is left" "$left" 0
 "$run" clean >/dev/null; ok "clean" "$("$run" list | wc -l)" 1
 "$run" budget "${old}M" >/dev/null
 [ $fails = 0 ] && echo "all good" || { echo "$fails failed"; exit 1; }

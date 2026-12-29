@@ -157,7 +157,7 @@ impl App {
                     let reference = Some(new.reference.trim()).filter(|r| !r.is_empty()).unwrap_or("HEAD");
                     let (commit, settings) = repos::resolve(&self.host, name, reference)?;
                     let spec = Spec::new(new.options, &Config::user()?.with_project(&settings)?)?;
-                    let (id, _) = jobs::submit(&self.host, &spec, &Source::Commit(&commit), name)?;
+                    let (id, _) = jobs::submit(&self.host, &spec, &Source::Commit(&commit), name, "web page")?;
                     return Ok(json(200, &json!({ "id": id })));
                 }
                 let folder = match &new.upload {
@@ -166,7 +166,13 @@ impl App {
                 };
                 let spec = Spec::new(new.options, &Config::load(folder.path())?)?;
                 let source = Source::Folder(folder.path());
-                let (id, _) = jobs::submit(&self.host, &spec, &source, &jobs::project_name(&new.project))?;
+                let (id, _) = jobs::submit(
+                    &self.host,
+                    &spec,
+                    &source,
+                    &jobs::project_name(&new.project),
+                    "web page",
+                )?;
                 self.uploads
                     .lock()
                     .expect(LOCK)

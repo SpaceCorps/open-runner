@@ -14,7 +14,7 @@ import {
 
 import type { Overview } from "./api.ts";
 import { ago, took } from "./format.ts";
-import { State } from "./parts.tsx";
+import { Source, State } from "./parts.tsx";
 
 const FEW = 8;
 
@@ -50,6 +50,7 @@ export function RunnerJobs({ runners, now }: { runners: Overview["runners"]; now
             <TableHeader>
               <TableRow>
                 <TableHead>Job</TableHead>
+                <TableHead className="max-sm:hidden">Source</TableHead>
                 <TableHead>State</TableHead>
                 <TableHead className="max-md:hidden">Runner</TableHead>
                 <TableHead className="max-sm:hidden">Took</TableHead>
@@ -83,6 +84,9 @@ export function RunnerJobs({ runners, now }: { runners: Overview["runners"]; now
                           {`${j.repo} · ${j.branch}`}
                         </p>
                       ) : null}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap max-sm:hidden">
+                      <Source name="GitHub Actions" />
                     </TableCell>
                     <TableCell>
                       <State state={j.state} />

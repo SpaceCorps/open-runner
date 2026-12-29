@@ -111,8 +111,20 @@ pub enum Source<'a> {
     Commit(&'a str),
 }
 
+/// What this computer calls itself.
+pub fn this_computer() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| {
+            let out = std::process::Command::new("uname").arg("-n").output().ok()?;
+            String::from_utf8(out.stdout).ok()
+        })
+        .map(|name| name.trim().to_string())
+        .unwrap_or_default()
+}
+
 /// Sends what the job needs and starts it. Returns its id.
-pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str) -> Result<(String, Sent)> {
+pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, sender: &str) -> Result<(String, Sent)> {
     let id = new_id();
     let (folder, commit) = match source {
         Source::Folder(path) => (Some(*path), ""),
@@ -163,7 +175,7 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str) -> Resul
     script.push('\n');
 
     let meta = format!(
-        "ID={id}\nWANT_OS={}\nWANT_ARCH={}\nWANT_WORKER={}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nCOMMIT={}\nTITLE={}\n",
+        "ID={id}\nWANT_OS={}\nWANT_ARCH={}\nWANT_WORKER={}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nCOMMIT={}\nSOURCE={}\nTITLE={}\n",
         spec.os,
         spec.arch,
         spec.worker,
@@ -175,6 +187,7 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str) -> Resul
         quote(&spec.image),
         quote(project),
         commit,
+        quote(&sender.replace(|c: char| c.is_control(), " ")),
         quote(&title),
     );
 
@@ -225,12 +238,14 @@ pub struct Job {
     pub project: String,
     /// Empty for a job on a folder that was sent.
     pub commit: String,
+    /// The computer that sent it, or "web page". Empty for a job from before this was kept.
+    pub source: String,
     pub command: String,
 }
 
 impl Job {
     fn parse(line: &str) -> Option<Self> {
-        let f: Vec<&str> = line.splitn(18, '\t').collect();
+        let f: Vec<&str> = line.splitn(19, '\t').collect();
         let [
             id,
             state,
@@ -249,6 +264,7 @@ impl Job {
             os,
             arch,
             requested_worker,
+            source,
             command,
         ] = f[..]
         else {
@@ -277,6 +293,7 @@ impl Job {
             image: image.into(),
             project: project.into(),
             commit: commit.into(),
+            source: source.into(),
             command: command.into(),
         })
     }
@@ -543,7 +560,7 @@ mod tests {
     #[test]
     fn overview_of_the_box() {
         let o = parse_overview(
-            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\t\tlocal\tany\tany\tany\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\t\tmini\tubuntu\tany\tmini\tx\n",
+            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\t\tlocal\tany\tany\tany\tPC\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\t\tmini\tubuntu\tany\tmini\t\tx\n",
         );
         assert_eq!(
             (o.machine.name.as_str(), o.machine.load, o.machine.jobs_mb),
@@ -595,7 +612,7 @@ mod tests {
     #[test]
     fn reservations_do_not_reduce_the_coordinators_budget() {
         let o = parse_overview(
-            "worker local online debian x86_64 8 1024 5000\nworker mini offline ubuntu aarch64 4 2048 9000\n\nid\trunning\t\t5\t\t1.5\t300\t10\t60\t2\timg\tp\t\tmini\tubuntu\tany\tany\techo\n",
+            "worker local online debian x86_64 8 1024 5000\nworker mini offline ubuntu aarch64 4 2048 9000\n\nid\trunning\t\t5\t\t1.5\t300\t10\t60\t2\timg\tp\t\tmini\tubuntu\tany\tany\t\techo\n",
         );
         assert_eq!(o.machine.jobs_mb, 0);
         let remote = &o.machine.workers[1];

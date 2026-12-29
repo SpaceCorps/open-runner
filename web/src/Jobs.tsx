@@ -18,7 +18,7 @@ import { Trash2 } from "lucide-react";
 import { api, type Overview } from "./api.ts";
 import { ago, gb, isActive, took } from "./format.ts";
 import { RunnerJobs } from "./RunnerJobs.tsx";
-import { Confirm, FormDialog, Meter, State } from "./parts.tsx";
+import { Confirm, FormDialog, Meter, Source, State } from "./parts.tsx";
 
 export function Jobs({ overview, refresh }: { overview: Overview; refresh: () => Promise<void> }) {
   const { box, jobs } = overview;
@@ -129,6 +129,7 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
               <TableHeader>
                 <TableRow>
                   <TableHead>Command</TableHead>
+                  <TableHead className="max-sm:hidden">Source</TableHead>
                   <TableHead>State</TableHead>
                   {box.workers.length > 1 ? <TableHead>Worker</TableHead> : null}
                   <TableHead className="max-md:hidden">Project</TableHead>
@@ -152,6 +153,9 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
                       >
                         {j.command}
                       </a>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap max-sm:hidden">
+                      <Source name={j.source} />
                     </TableCell>
                     <TableCell>
                       <State state={j.state} />
