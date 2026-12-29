@@ -249,7 +249,11 @@ case $cmd in
         docker image prune -af --filter until=168h | tail -n 1
         docker builder prune -af --filter until=168h | tail -n 1 ;;
     budget)
-        [ $# -eq 0 ] || echo "$1" > "$root/budget_mb"
+        case ${1:-} in
+            '') ;;
+            auto) : > "$root/budget_auto" ;;
+            *) echo "$1" > "$root/budget_mb"; rm -f "$root/budget_auto" ;;
+        esac
         budget_mb ;;
     check)
         ok=0

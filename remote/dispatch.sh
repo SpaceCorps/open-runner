@@ -65,7 +65,7 @@ choose_worker() {
                 if (!matches(w,target,os,arch,mem,cpu)) continue
                 possible=1
                 if (!up[w] || blocked[w] || full(w) ||
-                    (count>1 && (busy[w]+cpu>threads[w]+0.000001 || disk[w]<1))) continue
+                    (count>1 && (disk[w]<1 || (!(w=="local" && auto) && busy[w]+cpu>threads[w]+0.000001)))) continue
                 score=used[w]/budget[w]+busy[w]/threads[w]
                 if (best=="" || score<lowest) {best=w; lowest=score}
             }

@@ -9,8 +9,9 @@ alive() {
     [ "$b" = "$boot" ] && grep -q "^State:.[^ZX]" "/proc/$p/status" 2>/dev/null
 }
 
-# "auto" instead of a number: jobs start while the machine has room, whatever they reserve together.
-auto_budget() { [ "$(cat "$root/budget_mb" 2>/dev/null)" = auto ]; }
+# "auto": jobs start while the machine has room, whatever they reserve together. It is a file of its own, so that the
+# number in budget_mb stays: a job sent by an older open-runner still reads that one.
+auto_budget() { [ -f "$root/budget_auto" ]; }
 
 # With "auto" it is only the most that one job may ask for.
 budget_mb() {
