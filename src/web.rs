@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -22,8 +22,10 @@ use tiny_http::{Header, Method, Request, Response, ResponseBox, Server, StatusCo
 
 use crate::actions::Watcher;
 use crate::config::{Config, parse_budget, parse_mb};
+use crate::history;
 use crate::jobs::{self, Options, Source, Spec, check_id, check_out};
 use crate::login::Login;
+use crate::prices::{self, Prices};
 use crate::remote::{Host, ended};
 use crate::repos;
 use crate::runners;
@@ -33,6 +35,9 @@ use crate::sessions::{self, Sessions};
 static PAGE: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
 const THREADS: usize = 16;
 const MAX_JSON: u64 = 1 << 20;
+/// How often the history is brought up to date without anyone looking: before the system log and the folders of old
+/// jobs are gone.
+const COLLECT: Duration = Duration::from_secs(3600);
 
 const LOCK: &str = "no thread panics with the lock";
 
@@ -45,6 +50,9 @@ struct App {
     /// Folders being sent by the page, by a random name. A forgotten one goes when 20 newer ones have come.
     uploads: Mutex<Vec<(String, Arc<TempDir>)>>,
     actions: Watcher,
+    prices: PathBuf,
+    /// Only one collects the history at a time.
+    collecting: Mutex<()>,
 }
 
 pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
@@ -59,9 +67,19 @@ pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
         misses: Mutex::default(),
         uploads: Mutex::default(),
         actions: Watcher::default(),
+        prices: settings.join("prices.toml"),
+        collecting: Mutex::default(),
     };
     println!("Open Runner for {}: http://{listen}/", app.host.name());
     std::thread::scope(|s| {
+        s.spawn(|| {
+            loop {
+                if let Err(e) = app.history() {
+                    eprintln!("can't bring the history up to date: {e:#}");
+                }
+                std::thread::sleep(COLLECT);
+            }
+        });
         for _ in 0..THREADS {
             s.spawn(|| {
                 while let Ok(mut request) = server.recv() {
@@ -146,6 +164,18 @@ impl App {
                     }
                 })
             }
+            (Method::Get, ["api", "costs"]) => Ok(json(
+                200,
+                &json!({
+                    "jobs": self.history()?,
+                    "prices": Prices::load(&self.prices)?,
+                    "github": prices::GITHUB_LINUX,
+                }),
+            )),
+            (Method::Post, ["api", "prices"]) => {
+                body::<Prices>(r)?.save(&self.prices)?;
+                Ok(message(200, "the price is set"))
+            }
             (Method::Get, ["api", "actions"]) => Ok(json(200, &serde_json::to_value(self.actions.report()?)?)),
             (Method::Post, ["api", "uploads"]) => {
                 let id = random()?;
@@ -222,6 +252,11 @@ impl App {
             }
             _ => Ok(message(404, "there is nothing here")),
         }
+    }
+
+    fn history(&self) -> Result<Vec<history::Record>> {
+        let _one = self.collecting.lock().expect(LOCK);
+        history::read(&self.host)
     }
 
     /// After five wrong passwords in a row, one more may be tried every 10 seconds.

@@ -206,6 +206,29 @@ job, and those of each repository's 10 newest runs, with the branch, runner, wai
 Do this on the computer that serves the page or runs the command. It needs `curl`. The token never reaches the browser.
 GitHub is asked at most once a minute. One token covers the repositories of one owner.
 
+### Costs
+
+The page's "Costs" shows what each job would theoretically cost, on a calendar with totals per day, week and month for each
+organization (the owner of the job's repository; a sent folder without a known repository is "No repository"). The price of
+a CPU second is that of GitHub's hosted Linux x64 runner,
+[$0.006 per minute for 2 vCPUs](https://docs.github.com/en/billing/reference/actions-runner-pricing) as listed on
+2026-12-29, so $0.00005; you can change it on the page (it is kept in `~/.config/open-runner/prices.toml`).
+
+CPU time and peak memory are read from each job's cgroup while it runs (cgroup v2, Docker on the same system as the job's
+folder). A job without a measurement, such as an older one, is marked as an estimate: it counts as if it had kept 2 CPUs
+busy, or its `--cpu` limit if lower. The history is kept in `~/.open-runner/history` on the box, one small file per job,
+and stays when jobs are deleted.
+
+For the jobs of GitHub runners on the box, add to the script that the runner's `.env` names as
+`ACTIONS_RUNNER_HOOK_JOB_STARTED`, and to the one for `ACTIONS_RUNNER_HOOK_JOB_COMPLETED`, a copy of
+[scripts/github-runner-usage.sh](scripts/github-runner-usage.sh):
+
+```sh
+sh /usr/local/lib/open-runner/github-runner-usage.sh started      # or: completed
+```
+
+It measures the CPU time of the runner's service, not of containers that the job starts in Docker.
+
 ### GitHub runners on the box
 
 If [self-hosted runners](https://docs.github.com/actions/hosting-your-own-runners) are services on the box, the start page

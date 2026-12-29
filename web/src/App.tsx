@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTheme } from "@spacecorps/components/theme";
 import { AppShell, Button, Callout, IconButton } from "@spacecorps/components/ui";
-import { FolderGit2, ListVideo, LogOut, Moon, Plus, Sun, Workflow } from "lucide-react";
+import {
+  CircleDollarSign,
+  FolderGit2,
+  ListVideo,
+  LogOut,
+  Moon,
+  Plus,
+  Sun,
+  Workflow,
+} from "lucide-react";
 
 import { Actions } from "./Actions.tsx";
+import { Costs } from "./Costs.tsx";
 import { api, SignedOut, type Overview } from "./api.ts";
 import { isActive } from "./format.ts";
 import { allJobs } from "./rows.ts";
@@ -69,7 +79,14 @@ export function App() {
   if (!signedIn) return <Login done={() => setSignedIn(true)} />;
 
   const id = /^#\/jobs\/([\w-]+)$/.exec(hash)?.[1];
-  const page = hash === "#/repos" ? "repos" : hash === "#/actions" ? "actions" : "jobs";
+  const page =
+    hash === "#/repos"
+      ? "repos"
+      : hash === "#/actions"
+        ? "actions"
+        : hash === "#/costs"
+          ? "costs"
+          : "jobs";
   const active = overview && allJobs(overview).filter((j) => isActive(j.state)).length;
   const signOut = async () => {
     await api.logout().catch(() => undefined);
@@ -108,6 +125,13 @@ export function App() {
                 href: "#/repos",
                 active: page === "repos",
               },
+              {
+                id: "costs",
+                label: "Costs",
+                icon: <CircleDollarSign />,
+                href: "#/costs",
+                active: page === "costs",
+              },
             ],
           },
         ]}
@@ -138,7 +162,9 @@ export function App() {
             ? "Repositories"
             : page === "actions"
               ? "GitHub Actions"
-              : (overview?.host ?? "Jobs")
+              : page === "costs"
+                ? "Costs"
+                : (overview?.host ?? "Jobs")
         }
         headerActions={
           <Button size="sm" onClick={() => setStarting("")}>
@@ -156,6 +182,8 @@ export function App() {
       >
         {page === "actions" ? (
           <Actions />
+        ) : page === "costs" ? (
+          <Costs />
         ) : !overview ? null : id ? (
           <JobPage key={id} id={id} overview={overview} refresh={refresh} />
         ) : page === "repos" ? (
