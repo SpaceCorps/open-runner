@@ -1,0 +1,129 @@
+# Called with the coordinator lock held. Reservations live on the job, so a
+# second supervisor cannot claim the same capacity before the first upload.
+choose_worker() {
+    {
+        workers
+        for d in "$root"/jobs/*/; do
+            d=${d%/}
+            [ "$d" != "$job" ] && [ -f "$d/meta" ] || continue
+            state=$(cat "$d/state" 2>/dev/null)
+            case $state in
+                running|queued) ;;
+                *) continue ;;
+            esac
+            assigned=$(cat "$d/worker" 2>/dev/null || echo local)
+            if ! alive "$d"; then
+                [ "$state" = running ] && [ "$assigned" = local ] &&
+                    [ "$(docker inspect -f '{{.State.Running}}' "open-runner-${d##*/}" 2>/dev/null)" = true ] || continue
+            fi
+            (
+                WANT_WORKER=any WANT_OS=any WANT_ARCH=any
+                . "$d/meta"
+                echo "$state $assigned $MEM_MB $CPU $PRIORITY $ID $WANT_WORKER $WANT_OS $WANT_ARCH"
+            )
+        done
+    } | awk -v id="$ID" -v mem="$MEM_MB" -v cpu="$CPU" -v priority="$PRIORITY" \
+        -v target="$WANT_WORKER" -v os="$WANT_OS" -v arch="$WANT_ARCH" '
+        function matches(w,t,o,a,m,c) {
+            return (t=="any" || t==w) && (o=="any" || o=="linux" || o==system_os[w]) &&
+                (a=="any" || a==machine[w]) && m<=budget[w] && (count==1 || c<=threads[w])
+        }
+        $1=="worker" {
+            names[++count]=$2; up[$2]=($3=="online"); system_os[$2]=$4; machine[$2]=$5
+            threads[$2]=$6; budget[$2]=$7; disk[$2]=$8
+        }
+        $1=="running" { used[$2]+=$3; busy[$2]+=$4 }
+        $1=="queued" && ($5>priority || ($5==priority && $6<id)) {
+            for (i=1;i<=count;i++) if (matches(names[i],$7,$8,$9,$3,$4)) blocked[names[i]]=1
+        }
+        END {
+            for (i=1;i<=count;i++) {
+                w=names[i]
+                if (!matches(w,target,os,arch,mem,cpu)) continue
+                possible=1
+                if (!up[w] || blocked[w] || used[w]+mem>budget[w] ||
+                    (count>1 && (busy[w]+cpu>threads[w]+0.000001 || disk[w]<1))) continue
+                score=used[w]/budget[w]+busy[w]/threads[w]
+                if (best=="" || score<lowest) {best=w; lowest=score}
+            }
+            if (!possible) print "!"
+            else if (best!="") print best
+        }'
+}
+
+reserve() {
+    chosen=$(choose_worker) || return 1
+    case "$chosen" in
+        "") return 1 ;;
+        "!") note "no registered worker fits worker=$WANT_WORKER os=$WANT_OS arch=$WANT_ARCH cpu=$CPU memory=${MEM_MB}M"
+             finish rejected 125 ;;
+        local) ;;
+        *) cut -d' ' -f1 "$root/workers/$chosen" > address || return 1 ;;
+    esac
+    echo "$chosen" > worker && set_state running
+}
+
+# Stage first, then launch once. Never resubmit after an ambiguous SSH failure.
+# Keep the authoritative log and declared results on the coordinator.
+dispatch() {
+    address=$(cat address)
+    remote='cd -P "$HOME/.open-runner-worker/jobs/'"$ID"'" || exit 1; '
+    echo "$limit" > limit
+    tar -cf - meta run.sh env outs caches supervise.sh ctl.sh limit work |
+        worker_ssh "$address" 'umask 077; base="$HOME/.open-runner-worker"; mkdir -p "$base/jobs" "$base/projects" &&
+            mkdir "$base/jobs/'"$ID"'" && cd "$base/jobs/'"$ID"'" && tar -xf - && touch ready' 2>> log ||
+        { note "worker upload failed"; finish failed 125; }
+
+    worker_ssh "$address" "$remote"'mv ready launched && {
+        setsid nohup sh ./supervise.sh "$PWD" worker </dev/null >/dev/null 2>&1 &
+    }' </dev/null 2>> log || note "checking whether the worker started"
+    rm -f env
+    # The original checkout is now on the worker. Fetching undeclared files
+    # uses that copy, never stale inputs on the coordinator.
+    wipe "$job/work"
+    offset=0
+    failures=0
+    while :; do
+        cancel=
+        [ ! -f cancel ] || cancel='touch cancel; '
+        if worker_ssh "$address" "$remote$cancel"'s=$(cat state 2>/dev/null || echo starting)
+            if [ -f exit ]; then s=$(cat state); fi
+            case $s in
+                running|queued)
+                    read -r p b < pid
+                    if [ "$b" != "$(cat /proc/sys/kernel/random/boot_id)" ] || ! grep -q "^State:.[^ZX]" "/proc/$p/status" 2>/dev/null; then s=lost; fi ;;
+            esac
+            echo "$s $(cat exit 2>/dev/null || echo 125)"
+            [ ! -f log ] || tail -c +'"$((offset + 1))"' log' </dev/null > reply 2>/dev/null &&
+            read -r outcome code < reply && [ "$outcome" != starting ]; then
+            failures=0
+            tail -n +2 reply > delta
+            cat delta >> log || finish failed 125
+            offset=$((offset + $(wc -c < delta)))
+            rm -f reply delta
+            case "$outcome" in
+                running|queued) ;;
+                done|failed|out-of-memory|disk-full|timeout|cancelled|rejected|lost) break ;;
+                *) note "invalid worker response"; finish lost 125 ;;
+            esac
+        else
+            failures=$((failures + 1))
+            if [ "$failures" -ge 15 ]; then
+                note "worker unreachable, job may still be running; not retrying"
+                finish lost 125
+            fi
+        fi
+        sleep 1
+    done
+    if [ -s outs ] && [ "$outcome" != lost ]; then
+        mkdir -p results
+        if ! worker_ssh "$address" "$remote"'[ -d results ] || mkdir results; tar -cf - -C results .' </dev/null |
+            tar --no-same-owner -xf - -C results; then
+            note "could not retrieve worker results"
+            finish failed 125
+        fi
+        rmdir results 2>/dev/null || :
+    fi
+    (flock 8; make_room "$PROJECT" "$limit" "$job" caches | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
+    finish "$outcome" "$code"
+}

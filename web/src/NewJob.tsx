@@ -73,7 +73,7 @@ export function NewJob(props: {
       cache: lines(field("cache")),
       env: lines(field("env")),
     };
-    for (const name of ["image", "mem", "disk", "timeout"] as const) {
+    for (const name of ["image", "mem", "disk", "timeout", "os", "arch", "worker"] as const) {
       if (field(name)) options[name] = field(name);
     }
     if (field("priority")) options.priority = field("priority");
@@ -147,13 +147,27 @@ export function NewJob(props: {
         <CollapsibleTrigger asChild>
           <Button type="button" variant="ghost" size="sm" className="-ml-2">
             <ChevronDown />
-            Image, limits and results
+            Worker, image, limits and results
           </Button>
         </CollapsibleTrigger>
         {/* Kept in the form while closed, so that what was typed is not lost. */}
         <CollapsibleContent forceMount className="data-[state=closed]:hidden">
           <div className="grid grid-cols-1 gap-4 pt-3 sm:grid-cols-2">
             <p className="text-sm text-muted-foreground sm:col-span-2">{settings}</p>
+            <Field label="Host OS" name="os" hint="Linux distribution or any">
+              <Input placeholder="ubuntu" verbatim />
+            </Field>
+            <Field label="Architecture" name="arch" hint="Host architecture or any">
+              <Input placeholder="x86_64" verbatim />
+            </Field>
+            <Field
+              label="Worker"
+              name="worker"
+              hint="Leave blank for automatic placement unless the project specifies a worker."
+              className="sm:col-span-2"
+            >
+              <Input placeholder="any" verbatim />
+            </Field>
             <Field label="Image" name="image">
               <Input placeholder="rust:1.98" verbatim />
             </Field>

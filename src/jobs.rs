@@ -13,6 +13,9 @@ use crate::upload::{self, Sent};
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Options {
+    pub os: Option<String>,
+    pub arch: Option<String>,
+    pub worker: Option<String>,
     pub cpu: Option<f64>,
     pub mem: Option<String>,
     pub disk: Option<String>,
@@ -28,6 +31,9 @@ pub struct Options {
 
 /// A job with every setting filled in and checked.
 pub struct Spec {
+    pub os: String,
+    pub arch: String,
+    pub worker: String,
     pub cpu: f64,
     pub mem_mb: u64,
     pub disk_mb: u64,
@@ -41,6 +47,21 @@ pub struct Spec {
     pub env: String,
     pub git: bool,
     pub command: Vec<String>,
+}
+
+/// Selectors match registered capabilities only. They are never connection addresses.
+fn selector(value: Option<String>, default: &Option<String>) -> Result<String> {
+    let name = value
+        .or_else(|| default.clone())
+        .unwrap_or_else(|| "any".into())
+        .to_ascii_lowercase();
+    ensure!(
+        name.len() <= 64
+            && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)),
+        "invalid worker selector '{name}'"
+    );
+    Ok(name)
 }
 
 impl Spec {
@@ -64,6 +85,9 @@ impl Spec {
         }
         let caches = list(options.cache, &config.cache);
         Ok(Self {
+            os: selector(options.os, &config.os)?,
+            arch: selector(options.arch, &config.arch)?,
+            worker: selector(options.worker, &config.worker)?,
             cpu,
             mem_mb: parse_mb(&or(&options.mem, &config.mem, "8G"))?,
             disk_mb: parse_mb(&or(&options.disk, &config.disk, "40G"))?,
@@ -139,7 +163,10 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str) -> Resul
     script.push('\n');
 
     let meta = format!(
-        "ID={id}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nCOMMIT={}\nTITLE={}\n",
+        "ID={id}\nWANT_OS={}\nWANT_ARCH={}\nWANT_WORKER={}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nCOMMIT={}\nTITLE={}\n",
+        spec.os,
+        spec.arch,
+        spec.worker,
         spec.priority.rank(),
         spec.cpu,
         spec.mem_mb,
@@ -170,6 +197,7 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str) -> Resul
                     .collect::<String>(),
             ),
             ("supervise.sh", remote::SUPERVISE),
+            ("ctl.sh", remote::WORKER_CTL),
         ],
     )?;
     host.start(&id)?;
@@ -181,6 +209,10 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str) -> Resul
 pub struct Job {
     pub id: String,
     pub state: String,
+    pub worker: Option<String>,
+    pub os: String,
+    pub arch: String,
+    pub requested_worker: String,
     pub exit: Option<i32>,
     pub started: Option<u64>,
     pub ended: Option<u64>,
@@ -198,7 +230,7 @@ pub struct Job {
 
 impl Job {
     fn parse(line: &str) -> Option<Self> {
-        let f: Vec<&str> = line.splitn(14, '\t').collect();
+        let f: Vec<&str> = line.splitn(18, '\t').collect();
         let [
             id,
             state,
@@ -213,6 +245,10 @@ impl Job {
             image,
             project,
             commit,
+            worker,
+            os,
+            arch,
+            requested_worker,
             command,
         ] = f[..]
         else {
@@ -221,6 +257,10 @@ impl Job {
         Some(Self {
             id: id.into(),
             state: state.into(),
+            worker: (!worker.is_empty()).then(|| worker.into()),
+            os: os.into(),
+            arch: arch.into(),
+            requested_worker: requested_worker.into(),
             exit: exit.parse().ok(),
             started: started.parse().ok(),
             ended: ended.parse().ok(),
@@ -242,10 +282,41 @@ impl Job {
     }
 }
 
+#[derive(Debug, Serialize)]
+pub struct Worker {
+    pub name: String,
+    pub online: bool,
+    pub os: String,
+    pub arch: String,
+    pub threads: u64,
+    pub budget_mb: u64,
+    pub disk_free_mb: u64,
+    pub jobs_mb: u64,
+    pub jobs_cpu: f64,
+}
+
+impl Worker {
+    fn parse(value: &str) -> Option<Self> {
+        let mut f = value.split_whitespace();
+        Some(Self {
+            name: f.next()?.into(),
+            online: f.next()? == "online",
+            os: f.next()?.into(),
+            arch: f.next()?.into(),
+            threads: f.next()?.parse().ok()?,
+            budget_mb: f.next()?.parse().ok()?,
+            disk_free_mb: f.next()?.parse().ok()?,
+            jobs_mb: 0,
+            jobs_cpu: 0.0,
+        })
+    }
+}
+
 /// The box itself. The memory of queued jobs is not in `jobs_mb`.
 #[derive(Debug, Default, Serialize)]
 pub struct Machine {
     pub name: String,
+    pub workers: Vec<Worker>,
     pub now: u64,
     pub threads: u64,
     pub load: f64,
@@ -276,6 +347,11 @@ fn parse_overview(text: &str) -> Overview {
     for (key, value) in head.lines().filter_map(|l| l.split_once(' ')) {
         let n = value.parse().unwrap_or(0);
         match key {
+            "worker" => {
+                if let Some(worker) = Worker::parse(value) {
+                    m.workers.push(worker);
+                }
+            }
             "name" => m.name = value.into(),
             "now" => m.now = n,
             "threads" => m.threads = n,
@@ -288,7 +364,20 @@ fn parse_overview(text: &str) -> Overview {
             _ => {}
         }
     }
-    m.jobs_mb = jobs.iter().filter(|j| j.state == "running").map(|j| j.mem_mb).sum();
+    for w in &mut m.workers {
+        for j in jobs
+            .iter()
+            .filter(|j| j.state == "running" && j.worker.as_deref().unwrap_or("local") == w.name)
+        {
+            w.jobs_mb += j.mem_mb;
+            w.jobs_cpu += j.cpu;
+        }
+    }
+    m.jobs_mb = jobs
+        .iter()
+        .filter(|j| j.state == "running" && j.worker.as_deref().unwrap_or("local") == "local")
+        .map(|j| j.mem_mb)
+        .sum();
     Overview { machine: m, jobs }
 }
 
@@ -454,7 +543,7 @@ mod tests {
     #[test]
     fn overview_of_the_box() {
         let o = parse_overview(
-            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\t\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\t\tx\n",
+            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\t\tlocal\tany\tany\tany\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\t\tmini\tubuntu\tany\tmini\tx\n",
         );
         assert_eq!(
             (o.machine.name.as_str(), o.machine.load, o.machine.jobs_mb),
@@ -467,6 +556,52 @@ mod tests {
         assert_eq!(o.jobs[0].command, "echo a\tb");
         assert_eq!((o.jobs[1].exit, o.jobs[1].ended), (Some(7), Some(9)));
         assert!(parse_overview("name box\n\n").jobs.is_empty());
+    }
+
+    #[test]
+    fn selectors_merge_and_never_accept_an_address() {
+        let config = Config::default()
+            .with_project("os='Ubuntu'\narch='x86_64'\nworker='mini'")
+            .unwrap();
+        let options = || Options {
+            command: vec!["true".into()],
+            ..Options::default()
+        };
+        let spec = Spec::new(options(), &config).unwrap();
+        assert_eq!((&*spec.os, &*spec.arch, &*spec.worker), ("ubuntu", "x86_64", "mini"));
+        let spec = Spec::new(
+            Options {
+                os: Some("any".into()),
+                ..options()
+            },
+            &config,
+        )
+        .unwrap();
+        assert_eq!(spec.os, "any");
+        for bad in ["", "-oProxyCommand", "user@host", "../host", "a\nb", "$(whoami)"] {
+            assert!(
+                Spec::new(
+                    Options {
+                        worker: Some(bad.into()),
+                        ..options()
+                    },
+                    &config
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn reservations_do_not_reduce_the_coordinators_budget() {
+        let o = parse_overview(
+            "worker local online debian x86_64 8 1024 5000\nworker mini offline ubuntu aarch64 4 2048 9000\n\nid\trunning\t\t5\t\t1.5\t300\t10\t60\t2\timg\tp\t\tmini\tubuntu\tany\tany\techo\n",
+        );
+        assert_eq!(o.machine.jobs_mb, 0);
+        let remote = &o.machine.workers[1];
+        assert!(!remote.online);
+        assert_eq!((remote.jobs_cpu, remote.jobs_mb), (1.5, 300));
+        assert_eq!(o.jobs[0].worker.as_deref(), Some("mini"));
     }
 
     #[test]

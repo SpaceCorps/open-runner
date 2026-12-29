@@ -39,6 +39,64 @@ open-runner check
 open-runner budget 12G      # the memory all jobs together may use; leave room for whatever else runs there
 ```
 
+## One queue for several machines
+
+Keep the same `host` on every client. That Linux box coordinates all jobs and runs jobs itself as
+`local`. Add another Linux machine with Docker and SSH. No Open Runner installation or web server
+is needed there. The coordinator must be able to log in with a key, without prompts. Verify the
+worker's SSH host key on the coordinator before adding it. For example, from the coordinator run
+`ssh builder@mini-02 docker info`. Use a dedicated account on each trusted machine. A worker
+receives the job's source, environment and command. Register each machine once, under one name,
+with one coordinator.
+
+From your usual client:
+
+```sh
+open-runner worker add mini-02 builder@mini-02 --budget 24G
+open-runner worker list
+open-runner run -- cargo test                           # any compatible machine
+open-runner run --os ubuntu -- cargo test               # an Ubuntu host
+open-runner run --arch aarch64 -- cargo test            # the architecture from uname -m
+open-runner run --worker mini-02 -- cargo test          # one particular machine
+open-runner run --worker local -- cargo test            # the coordinator
+open-runner status --json                              # includes workers and reservations
+open-runner worker remove mini-02                       # when idle
+```
+
+The web page shows worker availability, CPU and memory reservations, and the worker for each job.
+You can set the same filters under **New job → Worker, image, limits and results** or in
+`open-runner.toml`:
+
+```toml
+os = "ubuntu"
+arch = "x86_64"
+worker = "any"
+```
+
+Each filter defaults to `any`. Use `--os any` to clear an inherited OS requirement. The coordinator
+matches all filters against registered workers. OS is the host's Linux distribution ID from
+`/etc/os-release`, or `linux` for any distribution. The container still uses the selected image.
+For Ubuntu userspace on any Linux worker use `--image ubuntu:24.04`. Native Windows and macOS
+workers are unsupported.
+
+- In a pool, jobs reserve CPU threads and memory per machine. Among eligible machines the scheduler
+  prefers the lowest combined fraction of reserved CPU and memory. Priority and queue order apply
+  per eligible worker, so a busy Ubuntu worker doesn't stall Debian-only work. If no registered
+  worker can fit a request it is rejected. A busy or temporarily offline match stays in the queue.
+- `budget` controls the coordinator's own memory. Each extra worker defaults to 75% of RAM.
+  To change its budget, remove and re-add the idle worker. Health is checked over SSH on demand
+  and cached for five seconds. Use `worker list --json` for scripts.
+- Repository checkout happens on the coordinator. Work goes to the chosen worker, and logs and
+  declared results come back to the coordinator. Use `--out` for results you need to keep.
+  Fetching other paths needs the worker and its working copy to still be available.
+- Each worker keeps its own caches and job copies under `~/.open-runner-worker`. Repository limits
+  apply separately on each machine, with the current limit sent at dispatch. Cleanup commands and
+  repository disk reports cover the coordinator. Workers reclaim old jobs on subsequent runs.
+  Removing a worker leaves its files intact.
+- A disconnected running job is polled again. After 15 consecutive failed checks the coordinator
+  marks it lost. The worker may still finish it. Check the worker or use `cancel` before manually
+  retrying. Jobs are never automatically launched a second time after an uncertain start.
+
 ## Repositories and their disk
 
 ```sh
@@ -154,6 +212,9 @@ registry asks for a login. `pnpm install`, then `pnpm dev` next to a running `op
 
 
 Tests: `cargo test`, `pnpm test run` in `web`, and `OPEN_RUNNER_HOST=user@box tests/e2e.sh` against a machine with Docker that is not in use.
+
+Run `bash tests/pool.sh /path/to/open-runner` on Linux with Docker for the multi-worker suite.
+It uses separate temporary home directories. Pass an extra dedicated SSH destination to test a real worker.
 
 ## Licence
 

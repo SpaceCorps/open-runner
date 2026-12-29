@@ -10,29 +10,6 @@ container="open-runner-$ID"
 set_state() { printf '%s\n' "$1" > state.new && mv state.new state; }
 note() { printf 'open-runner: %s\n' "$1" >> log; }
 
-# Called with the lock held. True when this job is first in the queue and its memory fits.
-may_start() {
-    used=0
-    for d in "$root"/jobs/*/; do
-        d=${d%/}
-        [ "$d" != "$root/jobs/$ID" ] && [ -f "$d/state" ] && [ -f "$d/meta" ] || continue
-        other=$(. "$d/meta"; echo "$ID $PRIORITY $MEM_MB")
-        # shellcheck disable=SC2086
-        set -- $other
-        case $(cat "$d/state") in
-            running)
-                if alive "$d" || [ "$(docker inspect -f '{{.State.Running}}' "open-runner-$1" 2>/dev/null)" = true ]; then
-                    used=$((used + $3))
-                fi ;;
-            queued)
-                alive "$d" || continue
-                [ "$2" -gt "$PRIORITY" ] && return 1
-                [ "$2" -eq "$PRIORITY" ] && [ "$(printf '%s\n%s\n' "$1" "$ID" | LC_ALL=C sort | head -n 1)" = "$1" ] && return 1 ;;
-        esac
-    done
-    [ $((used + MEM_MB)) -le "$(budget_mb)" ]
-}
-
 finish() { # state, exit code
     rm -f env
     date +%s > ended
@@ -48,19 +25,25 @@ set_state queued
 # Finished jobs are kept for 7 days.
 find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do wipe "${f%/exit}"; done
 
-if [ "$MEM_MB" -gt "$(budget_mb)" ]; then
-    note "this job asks for $MEM_MB MB, but jobs may use $(budget_mb) MB in total (see 'open-runner budget')"
-    finish rejected 125
+if [ "${2:-}" = worker ]; then
+    # The coordinator already reserved the resources and supplied a checkout.
+    COMMIT=
+    mkdir -p "$project"
+    printf 'LIMIT_MB=%s\n' "$(cat limit)" > "$project/conf.$ID" && mv "$project/conf.$ID" "$project/conf"
+    set_state running
+else
+    while :; do
+        [ -f cancel ] && finish cancelled 130
+        refresh_workers
+        (
+            flock 9
+            reserve
+        ) 9> "$root/lock" && break
+        sleep 1
+    done
+    [ ! -f exit ] || exit 0
 fi
-
-while :; do
-    [ -f cancel ] && finish cancelled 130
-    (
-        flock 9
-        may_start && set_state running
-    ) 9> "$root/lock" && break
-    sleep 1
-done
+[ -f cancel ] && finish cancelled 130
 
 started=$(date +%s)
 echo "$started" > started
@@ -72,6 +55,7 @@ limit=$(limit_mb "$PROJECT")
     flock 8
     make_room "$PROJECT" $((limit * 8 / 10)) "$job" caches | sed 's/^/open-runner: /' >> log
     # The folders for the caches, made by us and not by Docker, so that they are ours.
+    [ ! -s address ] || exit 0
     while IFS= read -r c; do mkdir -p "$project/cache/$c"; done < caches
 ) 8> "$project/lock"
 
@@ -87,6 +71,10 @@ if [ -n "$COMMIT" ]; then
         note "could not check out $COMMIT"
         finish failed 125
     fi
+fi
+
+if [ -s address ]; then
+    dispatch
 fi
 
 sh ./run.sh >> log 2>&1 &

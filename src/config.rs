@@ -32,6 +32,9 @@ impl Priority {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub host: Option<String>,
+    pub os: Option<String>,
+    pub arch: Option<String>,
+    pub worker: Option<String>,
     pub cpu: Option<f64>,
     pub mem: Option<String>,
     pub disk: Option<String>,
@@ -81,6 +84,9 @@ impl Config {
         let list = |own: Vec<String>, user: Vec<String>| if own.is_empty() { user } else { own };
         Ok(Self {
             host: user.host,
+            os: own.os.or(user.os),
+            arch: own.arch.or(user.arch),
+            worker: own.worker.or(user.worker),
             cpu: own.cpu.or(user.cpu),
             mem: own.mem.or(user.mem),
             disk: own.disk.or(user.disk),
