@@ -195,8 +195,8 @@ Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 2 hour
 - **Memory** is a hard limit per job, without swap. Jobs together stay under the budget (75 % of the machine until you
   set one): a job that doesn't fit waits.
 - `open-runner budget auto` looks at what is really in use instead: a job starts when a quarter of the machine's memory and
-  half of what the job may use are free and the CPU isn't full, however much the running jobs have reserved. That takes
-  other containers and GitHub runners into account too. Jobs that all grow to their limit at once can then run out of
+  half of what the job may use are free, however much the running jobs have reserved. That takes
+  other containers and GitHub runners into account too. A full CPU holds back a second job, never the first. Jobs that all grow to their limit at once can then run out of
   memory. It is for the coordinator; other workers keep their budget.
 - **Priority** decides who leaves the queue first, and who gets more CPU when the box is busy (4 times per step). The
   first job in the queue is never overtaken by a smaller one of the same or lower priority.
