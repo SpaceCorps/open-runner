@@ -2,6 +2,7 @@
 # and records the result. Started detached by `open-runner run` with the job's folder as $1.
 # lib.sh goes in front of this file.
 cd "$1" || exit 1
+MAX_QUEUED=
 . ./meta
 job=$PWD
 project=$root/projects/$PROJECT
@@ -20,7 +21,8 @@ finish() { # state, exit code
 
 : >> log
 echo "$$ $boot" > pid
-set_state queued
+# A job that may be refused gets a state only once it is let in, so that those sent at once don't count each other.
+[ -n "$MAX_QUEUED" ] && [ "${2:-}" != worker ] || set_state queued
 
 # Finished jobs are kept for 7 days.
 find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do wipe "${f%/exit}"; done
@@ -37,7 +39,16 @@ else
         refresh_workers
         (
             flock 9
-            reserve
+            reserve && exit 0
+            [ ! -f state ] || exit 1
+            # It can't start now: it joins the queue, unless that is too long already.
+            if too_many_queued "$MAX_QUEUED"; then
+                echo "$queued" > refused
+                note "not queued: $queued job(s) wait already"
+                finish rejected 75
+            fi
+            set_state queued
+            exit 1
         ) 9> "$root/lock" && break
         sleep 1
     done
