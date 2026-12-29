@@ -241,7 +241,7 @@ each repository's 10 newest runs, with the branch, runner, waiting time and runn
 
 Do this on the computer that serves the page or runs the command. It needs `curl`. The token never reaches the browser.
 GitHub is asked at most once a minute, and less often with so many repositories and runs that this would take more than
-half of the hourly call limit. One fine-grained token covers the repositories of one owner.
+a fifth of the hourly call limit. One fine-grained token covers the repositories of one owner.
 
 ### Costs
 
