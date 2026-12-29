@@ -1,6 +1,7 @@
 //! Open Runner: run commands on your own machine. A folder is sent over ssh, the command runs there in a container with
 //! CPU, memory, disk and time limits, and its log and results come back. The machine ("the box") needs only ssh and Docker.
 
+mod actions;
 mod config;
 mod jobs;
 mod login;
@@ -52,6 +53,11 @@ enum Command {
         /// Keep following until the job ends
         #[arg(short, long)]
         follow: bool,
+    },
+    /// Show GitHub Actions jobs of the repositories listed under "actions" in your settings
+    Actions {
+        #[arg(long)]
+        json: bool,
     },
     /// Stop a job
     Cancel { id: String },
@@ -180,6 +186,11 @@ fn real_main() -> Result<u8> {
         );
         return Ok(0);
     }
+    // GitHub is asked from here, so no box is needed.
+    if let Command::Actions { json } = cli.command {
+        show_actions(json)?;
+        return Ok(0);
+    }
     let config = Config::user()?;
     let host = Host::new(cli.host.as_deref().or(config.host.as_deref()).context(
         "no box is set: use --host user@box, OPEN_RUNNER_HOST, or host = \"user@box\" in ~/.config/open-runner/config.toml",
@@ -226,7 +237,7 @@ fn real_main() -> Result<u8> {
             println!("The box is ready.");
         }
         Command::Web { listen } => web::serve(host, listen, login::Login::load()?)?,
-        Command::SetLogin { .. } => unreachable!("handled before the box is needed"),
+        Command::SetLogin { .. } | Command::Actions { .. } => unreachable!("handled before the box is needed"),
     }
     Ok(0)
 }
@@ -351,6 +362,44 @@ fn list(host: &Host, json: bool) -> Result<()> {
             format!("{} MB", j.mem_mb),
             j.project,
             j.command
+        );
+    }
+    Ok(())
+}
+
+fn show_actions(json: bool) -> Result<()> {
+    let report = actions::Watcher::default().report()?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    if !report.configured {
+        println!("No repositories are listed. Add actions = [\"owner/name\"] to ~/.config/open-runner/config.toml");
+        return Ok(());
+    }
+    for e in &report.errors {
+        eprintln!("open-runner: {e}");
+    }
+    println!(
+        "{:<12} {:>7} {:>7}  {:<30} {:<20} {:<16} JOB",
+        "STATE", "WAITED", "RAN", "REPOSITORY", "BRANCH", "RUNNER"
+    );
+    let time = |from: Option<i64>, to: i64| from.map_or("-".into(), |f| duration(u64::try_from(to - f).unwrap_or(0)));
+    for r in &report.jobs {
+        let waited = match r.started {
+            Some(started) => time(r.created, started),
+            None if !r.done => time(r.created, report.now),
+            None => "-".into(),
+        };
+        let ran = time(r.started, r.ended.unwrap_or(report.now));
+        let job = if r.job.is_empty() {
+            r.workflow.clone()
+        } else {
+            format!("{} / {}", r.workflow, r.job)
+        };
+        println!(
+            "{:<12} {waited:>7} {ran:>7}  {:<30} {:<20} {:<16} {job}",
+            r.state, r.repo, r.branch, r.runner
         );
     }
     Ok(())

@@ -36,7 +36,19 @@ export function ago(time: number, now: number): string {
   return `${Math.floor(s / 86400)} d ago`;
 }
 
-export const words = (state: string) => state.replaceAll("-", " ");
+export const words = (state: string) => state.replaceAll("-", " ").replaceAll("_", " ");
+
+/** How long a GitHub job waited for a runner and how long it has run, "" where there is nothing to say. */
+export function actionTimes(
+  job: { done: boolean; created: number | null; started: number | null; ended: number | null },
+  now: number,
+): { waited: string; ran: string } {
+  const until = job.started ?? (job.done ? null : now);
+  return {
+    waited: job.created === null || until === null ? "" : span(until - job.created),
+    ran: job.started === null ? "" : span((job.ended ?? now) - job.started),
+  };
+}
 
 /** The lines of a text field that have something in them. */
 export const lines = (text: string) =>

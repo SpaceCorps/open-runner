@@ -83,6 +83,24 @@ open-runner --host local web --listen 100.64.0.5:7878
 **Whoever can sign in can run any command on the box**, so pick a password that is hard to guess. The page speaks plain
 HTTP: don't put it on the open internet.
 
+## GitHub Actions
+
+The web page and `open-runner actions` (`--json` for scripts) show what GitHub Actions is doing: every queued and running
+job, and those of each repository's 10 newest runs, with the branch, runner, waiting time and running time. It only reads.
+
+1. List the repositories in `~/.config/open-runner/config.toml`, above any `[table]`:
+
+   ```toml
+   actions = ["owner/app", "owner/other"]
+   ```
+
+2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for those repositories with
+   **Actions: read-only** and nothing else. Put it in `~/.config/open-runner/github-token` (readable by you only), or in
+   `OPEN_RUNNER_GITHUB_TOKEN`.
+
+Do this on the computer that serves the page or runs the command. It needs `curl`. The token never reaches the browser.
+GitHub is asked at most once a minute. One token covers the repositories of one owner.
+
 ## Settings
 
 `open-runner.toml` in a project, or `~/.config/open-runner/config.toml` for all of them. Options on
