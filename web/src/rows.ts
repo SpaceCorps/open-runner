@@ -11,12 +11,24 @@ export interface Row {
   source: string;
   state: string;
   worker: string;
-  project: string;
-  /** More about the project, for a tooltip. */
+  /** "Repository / folder": what the job belongs to. */
+  place: string;
+  /** The whole of it, for a tooltip: the repository and the folder's path where they are known. */
   detail: string;
   mem_mb: number | null;
   started: number | null;
   ended: number | null;
+}
+
+/** "name" of "owner/name": the owner is in the tooltip, as the whole of it would crowd the table. */
+const repoName = (repository: string) => repository.slice(repository.indexOf("/") + 1);
+
+/** The last part of a folder's path, of Windows or not. A root such as "/" or "C:\\" stays whole. */
+export function lastPart(path: string): string {
+  // Only a Windows path, which starts with a drive or two backslashes, is split at backslashes.
+  const parts = path.split(/^([a-z]:|\\\\)/i.test(path) ? /[\\/]+/ : /\/+/).filter(Boolean);
+  const last = parts.at(-1);
+  return last === undefined || /^[a-z]:$/i.test(last) ? path : last;
 }
 
 /**
@@ -32,8 +44,9 @@ export function allJobs({ jobs, runners }: Overview, queued: ActionJob[] = []): 
     source: j.source,
     state: j.state,
     worker: j.worker ?? (j.requested_worker === "any" ? "—" : j.requested_worker),
-    project: j.project,
-    detail: j.project,
+    // A job from before this was kept has only its project's name.
+    place: repoName(j.repository) || lastPart(j.folder) || j.project,
+    detail: [j.repository, j.folder].filter(Boolean).join("\n") || j.project,
     mem_mb: j.mem_mb,
     started: j.started,
     ended: j.ended,
@@ -46,7 +59,7 @@ export function allJobs({ jobs, runners }: Overview, queued: ActionJob[] = []): 
     source: "GitHub Actions",
     state: j.state,
     worker: j.runner,
-    project: j.repo.split("/").pop() || "—",
+    place: repoName(j.repo) || "—",
     detail: [j.repo, j.branch, j.runner].filter(Boolean).join(" · "),
     mem_mb: null,
     started: j.started,
@@ -66,7 +79,7 @@ export function allJobs({ jobs, runners }: Overview, queued: ActionJob[] = []): 
       source: "GitHub Actions",
       state: "queued",
       worker: "—",
-      project: j.repo.split("/").pop() || "—",
+      place: repoName(j.repo) || "—",
       detail: [j.repo, j.branch].filter(Boolean).join(" · "),
       mem_mb: null,
       started: null,

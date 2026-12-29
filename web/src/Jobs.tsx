@@ -20,7 +20,7 @@ import { Trash2 } from "lucide-react";
 import { api, type Overview } from "./api.ts";
 import { ago, gb, isActive, took, words } from "./format.ts";
 import type { Row } from "./rows.ts";
-import { Confirm, FormDialog, Meter, Source, State } from "./parts.tsx";
+import { Confirm, FormDialog, Meter, Place, Source, State } from "./parts.tsx";
 
 /** The columns of the jobs table. The less important ones go into a row's details on a narrow screen. */
 function columns(now: number, pool: boolean): DataTableColumn<Row>[] {
@@ -78,14 +78,16 @@ function columns(now: number, pool: boolean): DataTableColumn<Row>[] {
         ]
       : []),
     {
-      name: "project",
-      header: "Project",
+      name: "place",
+      header: "Repository / folder",
       priority: 4,
-      width: "7rem",
+      width: "10rem",
       nowrap: true,
-      filter: "select",
-      accessor: (j) => j.project,
-      cell: (_, j) => <span title={j.detail}>{j.project}</span>,
+      filter: "text",
+      accessor: (j) => j.place,
+      // So that the owner and the whole path are found too.
+      filterValue: (j) => `${j.place} ${j.detail}`,
+      cell: (_, j) => <Place label={j.place} detail={j.detail} />,
     },
     {
       name: "memory",

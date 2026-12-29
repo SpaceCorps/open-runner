@@ -24,6 +24,7 @@ use crate::actions::{self, Watcher};
 use crate::config::{Config, parse_budget, parse_mb};
 use crate::jobs::{self, Options, Source, Spec, check_id, check_out};
 use crate::login::Login;
+use crate::origin::Origin;
 use crate::remote::{Host, ended};
 use crate::repos;
 use crate::runners;
@@ -181,7 +182,8 @@ impl App {
                     let reference = Some(new.reference.trim()).filter(|r| !r.is_empty()).unwrap_or("HEAD");
                     let (commit, settings) = repos::resolve(&self.host, name, reference)?;
                     let spec = Spec::new(new.options, &Config::user()?.with_project(&settings)?)?;
-                    let (id, _) = jobs::submit(&self.host, &spec, &Source::Commit(&commit), name, "web page")?;
+                    let source = Source::Commit(&commit);
+                    let (id, _) = jobs::submit(&self.host, &spec, &source, name, &Origin::web_page())?;
                     return Ok(json(200, &json!({ "id": id })));
                 }
                 let folder = match &new.upload {
@@ -195,7 +197,7 @@ impl App {
                     &spec,
                     &source,
                     &jobs::project_name(&new.project),
-                    "web page",
+                    &Origin::web_page(),
                 )?;
                 self.uploads
                     .lock()

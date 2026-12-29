@@ -82,6 +82,8 @@ export function JobPage(props: { id: string; overview: Overview; refresh: () => 
     );
   }
   const facts: [string, string][] = [
+    ...(job.repository ? [["Repository", job.repository] as [string, string]] : []),
+    ...(job.folder ? [["Folder", job.folder] as [string, string]] : []),
     ["Project", job.commit ? `${job.project} at ${job.commit.slice(0, 10)}` : job.project],
     ["Took", took(job, overview.box.now)],
     ["Worker", job.worker ?? "Unassigned"],
