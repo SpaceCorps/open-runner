@@ -9,8 +9,15 @@ alive() {
     [ "$b" = "$boot" ] && grep -q "^State:.[^ZX]" "/proc/$p/status" 2>/dev/null
 }
 
+# "auto": jobs start while the machine has room, whatever they reserve together. It is a file of its own, so that the
+# number in budget_mb stays: a job sent by an older open-runner still reads that one.
+auto_budget() { [ -f "$root/budget_auto" ]; }
+
+# With "auto" it is only the most that one job may ask for.
 budget_mb() {
-    if [ -s "$root/budget_mb" ]; then cat "$root/budget_mb"; else awk '/^MemTotal/ { print int($2 / 1024 * 0.75) }' /proc/meminfo; fi
+    if auto_budget; then
+        awk '/^MemTotal/ { print int($2 / 1024 * 0.93) }' /proc/meminfo
+    elif [ -s "$root/budget_mb" ]; then cat "$root/budget_mb"; else awk '/^MemTotal/ { print int($2 / 1024 * 0.75) }' /proc/meminfo; fi
 }
 
 # Whether the job in folder $1 has ended. One that was cut off counts too, a new one that is still being sent does not.

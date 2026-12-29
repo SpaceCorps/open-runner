@@ -116,6 +116,14 @@ pub fn folder() -> Option<PathBuf> {
         .or_else(|| Some(std::env::home_dir()?.join(".config/open-runner")))
 }
 
+/// What `open-runner budget` takes: a size, or "auto" to start jobs for as long as the machine has room.
+pub fn parse_budget(s: &str) -> Result<String> {
+    if s.trim().eq_ignore_ascii_case("auto") {
+        return Ok("auto".into());
+    }
+    Ok(parse_mb(s)?.to_string())
+}
+
 /// "16G", "512M" or "1.5G" in megabytes. A bare number is refused: its unit would be a guess.
 pub fn parse_mb(s: &str) -> Result<u64> {
     let t = s.trim().to_ascii_uppercase();

@@ -17,7 +17,8 @@ export OPEN_RUNNER_CONFIG_DIR=$tmp/settings
 on_box() { if [ "${OPEN_RUNNER_HOST:?}" = local ]; then sh -c "$1"; else ssh "$OPEN_RUNNER_HOST" "$1"; fi; }
 
 "$run" check >/dev/null || exit 1
-old=$("$run" budget | grep -o '[0-9]*'); "$run" budget 600M >/dev/null
+old=$("$run" budget); case $old in *'has room'*) old=auto ;; *) old=$(echo "$old" | grep -o '[0-9]*')M ;; esac
+"$run" budget 600M >/dev/null
 
 out=$("$run" run "${small[@]}" -e "MSG=it's \$HOME" --out out -- 'cat link; ls -A | tr "\n" " "; echo "$MSG"; mkdir out; echo r > out/r' 2>/dev/null)
 ok "exit code of a good job" $? 0
@@ -111,5 +112,10 @@ ok "status" "$("$run" status | grep -c 'of 0.6 GB of their memory budget')" 1
 left=$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -cFx -f <("$run" list | awk 'NR > 1 { print "open-runner-" $1 }'))
 ok "no container is left" "$left" 0
 "$run" clean >/dev/null; ok "clean" "$("$run" list | wc -l)" 1
-"$run" budget "${old}M" >/dev/null
+"$run" budget auto >/dev/null; ok "automatic budget" "$("$run" budget | grep -c 'as long as the machine has room')" 1
+# Nothing of ours runs, so this one starts however busy the CPU is.
+d=$("$run" run -d "${small[@]}" -- 'sleep 60' 2>/dev/null); until_state "$d" running
+ok "automatic budget: the first job starts" "$(state "$d")" running
+"$run" cancel "$d" >/dev/null; until_state "$d" cancelled; "$run" clean >/dev/null
+"$run" budget "$old" >/dev/null
 [ $fails = 0 ] && echo "all good" || { echo "$fails failed"; exit 1; }
