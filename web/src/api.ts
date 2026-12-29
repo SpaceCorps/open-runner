@@ -79,6 +79,29 @@ export interface NewJob {
   options: JobOptions;
 }
 
+/** A GitHub Actions job, as in src/actions.rs. Times are seconds since 1970. */
+export interface ActionJob {
+  repo: string;
+  workflow: string;
+  branch: string;
+  /** Empty for a run that has no jobs yet. */
+  job: string;
+  state: string;
+  done: boolean;
+  created: number | null;
+  started: number | null;
+  ended: number | null;
+  runner: string;
+  url: string;
+}
+
+export interface ActionsReport {
+  configured: boolean;
+  now: number;
+  jobs: ActionJob[];
+  errors: string[];
+}
+
 /** There is no session, or it has ended. */
 export class SignedOut extends Error {}
 
@@ -104,6 +127,7 @@ export const api = {
   login: (username: string, password: string) => post("login", { username, password }),
   logout: () => post("logout"),
   overview: () => get<Overview>("overview"),
+  actions: () => get<ActionsReport>("actions"),
   repos: () => get<{ repos: Repo[]; docker: DockerUse[] }>("repos"),
   addRepo: (url: string, name: string, disk: string) =>
     post<{ name: string }>("repos", { url, name, disk }),

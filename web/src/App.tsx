@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTheme } from "@spacecorps/components/theme";
 import { AppShell, Button, Callout, IconButton } from "@spacecorps/components/ui";
-import { FolderGit2, ListVideo, LogOut, Moon, Plus, Sun } from "lucide-react";
+import { FolderGit2, ListVideo, LogOut, Moon, Plus, Sun, Workflow } from "lucide-react";
 
+import { Actions } from "./Actions.tsx";
 import { api, SignedOut, type Overview } from "./api.ts";
 import { isActive } from "./format.ts";
 import { JobPage } from "./JobPage.tsx";
@@ -67,7 +68,7 @@ export function App() {
   if (!signedIn) return <Login done={() => setSignedIn(true)} />;
 
   const id = /^#\/jobs\/([\w-]+)$/.exec(hash)?.[1];
-  const page = hash === "#/repos" ? "repos" : "jobs";
+  const page = hash === "#/repos" ? "repos" : hash === "#/actions" ? "actions" : "jobs";
   const active = overview?.jobs.filter((j) => isActive(j.state)).length;
   const signOut = async () => {
     await api.logout().catch(() => undefined);
@@ -93,6 +94,13 @@ export function App() {
                 badge: active || undefined,
               },
               {
+                id: "actions",
+                label: "GitHub Actions",
+                icon: <Workflow />,
+                href: "#/actions",
+                active: page === "actions",
+              },
+              {
                 id: "repos",
                 label: "Repositories",
                 icon: <FolderGit2 />,
@@ -115,7 +123,13 @@ export function App() {
             </IconButton>
           </div>
         }
-        title={page === "repos" ? "Repositories" : (overview?.host ?? "Jobs")}
+        title={
+          page === "repos"
+            ? "Repositories"
+            : page === "actions"
+              ? "GitHub Actions"
+              : (overview?.host ?? "Jobs")
+        }
         headerActions={
           <Button size="sm" onClick={() => setStarting("")}>
             <Plus />
@@ -130,7 +144,9 @@ export function App() {
           ) : null
         }
       >
-        {!overview ? null : id ? (
+        {page === "actions" ? (
+          <Actions />
+        ) : !overview ? null : id ? (
           <JobPage key={id} id={id} overview={overview} refresh={refresh} />
         ) : page === "repos" ? (
           <Repos box={overview.box} startJob={setStarting} />
