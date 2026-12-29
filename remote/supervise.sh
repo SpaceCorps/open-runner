@@ -19,6 +19,23 @@ finish() { # state, exit code
     exit 0
 }
 
+# With an automatic budget --mem is what has to be free for the job to start, not where it dies. It may grow while the
+# machine has memory, up to a ceiling that leaves an eighth of it (2 GB at least) to everything else, or what
+# $root/job_max_mb says. When the machine does run out, the kernel kills jobs first (oom-score-adj), and a limit set on
+# open-runner.slice holds all of them together. A job with OPEN_RUNNER_HARD_MEM=1 keeps the hard limit. run.sh was
+# written by the computer that sent the job, with the hard limit: it is changed here.
+soften() {
+    auto_budget && ! grep -qx 'OPEN_RUNNER_HARD_MEM=1' env 2>/dev/null || return 0
+    most=$(cat "$root/job_max_mb" 2>/dev/null)
+    ceiling_mb=$(awk -v mem="$MEM_MB" -v most="$most" '/^MemTotal/ {
+        total=int($2 / 1024); keep=int(total / 8); if (keep < 2048) keep=2048
+        c=most == "" ? total - keep : most + 0; print (c > mem ? c : mem) }' /proc/meminfo)
+    swap=$(awk '/^SwapTotal/ { s=int($2 / 4096); print (s < 2048 ? s : 2048) }' /proc/meminfo)
+    flags="'--memory=${ceiling_mb}m' '--memory-swap=$((ceiling_mb + swap))m' '--memory-reservation=${MEM_MB}m'"
+    flags="$flags '--oom-score-adj=900' '--cgroup-parent=open-runner.slice'"
+    sed "/^exec 'docker' 'run' /s/'--memory=[0-9]*m' '--memory-swap=[0-9]*m'/$flags/" run.sh > run.new && mv run.new run.sh
+}
+
 : >> log
 echo "$$ $boot" > pid
 # A job that may be refused gets a state only once it is let in, so that those sent at once don't count each other.
@@ -88,6 +105,8 @@ if [ -s address ]; then
     dispatch
 fi
 
+ceiling_mb=
+soften
 sh ./run.sh >> log 2>&1 &
 client=$!
 checked=$started
@@ -135,7 +154,11 @@ if [ -z "$result" ]; then
         result=done
     elif [ "$(docker inspect -f '{{.State.OOMKilled}}' "$container" 2>/dev/null)" = true ]; then
         result=out-of-memory
-        note "ran out of memory: its limit is $MEM_MB MB (raise it with --mem)"
+        if [ -n "$ceiling_mb" ]; then
+            note "ran out of memory: it had $MEM_MB MB set aside (--mem) and may use up to $ceiling_mb MB while the machine has them free, and they ran out"
+        else
+            note "ran out of memory: its limit is $MEM_MB MB (raise it with --mem)"
+        fi
     else
         result=failed
     fi
