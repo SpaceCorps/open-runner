@@ -8,6 +8,7 @@ mod login;
 mod remote;
 mod repos;
 mod runners;
+mod sessions;
 mod upload;
 mod web;
 
@@ -215,7 +216,7 @@ fn real_main() -> Result<u8> {
     if let Command::SetLogin { username } = &cli.command {
         let path = login::Login::new(username, &login::ask_password()?)?.save()?;
         println!(
-            "The login is set, in {}. Restart 'open-runner web' if it is running.",
+            "The login is set, in {}. Whoever was signed in to the web page has to sign in again.",
             path.display()
         );
         return Ok(0);
@@ -278,7 +279,7 @@ fn real_main() -> Result<u8> {
             host.ctl_inherit(&["check"]).context("the box is not ready")?;
             println!("The box is ready.");
         }
-        Command::Web { listen } => web::serve(host, listen, login::Login::load()?)?,
+        Command::Web { listen } => web::serve(host, listen)?,
         Command::SetLogin { .. } | Command::Actions { .. } => unreachable!("handled before the box is needed"),
     }
     Ok(0)

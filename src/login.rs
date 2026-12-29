@@ -48,6 +48,11 @@ impl Login {
         Ok(path)
     }
 
+    /// Changes with every "set-login", even to the same password, as the salt is new.
+    pub fn mark(&self) -> String {
+        crate::sessions::hash(&self.password_hash)
+    }
+
     /// Checks the password even when the username is wrong, so that the time taken doesn't tell which it was.
     pub fn fits(&self, username: &str, password: &str) -> bool {
         let hash = PasswordHash::new(&self.password_hash);
