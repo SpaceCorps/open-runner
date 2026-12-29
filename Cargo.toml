@@ -10,6 +10,7 @@ description = "Run builds, tests and other jobs on your own machine, with limits
 [dependencies]
 anyhow = "1"
 argon2 = "0.5"
+blake2 = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 ctrlc = { version = "3", features = ["termination"] }
 form_urlencoded = "1"

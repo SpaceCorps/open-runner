@@ -87,7 +87,7 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 login() { curl -s -D - -o /dev/null -H 'X-Open-Runner: 1' -d "{\"username\":\"$1\",\"password\":\"$2\"}" $at/api/login; }
 ok "web: a wrong login" "$(login ada nope | head -1 | cut -d' ' -f2) $(login bob not-a-secret | head -1 | cut -d' ' -f2)" "401 401"
 answer=$(login ada not-a-secret); session=$(echo "$answer" | grep -o 'open_runner_7979=[0-9a-f]*')
-ok "web: signing in" "$(echo "$answer" | grep -c '^Set-Cookie: open_runner_7979=[0-9a-f]\{32\}; HttpOnly; SameSite=Strict')" 1
+ok "web: signing in" "$(echo "$answer" | grep -c '^Set-Cookie: open_runner_7979=[0-9a-f]\{32\}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7776000')" 1
 api() { curl -s -b "$session" -H 'X-Open-Runner: 1' "$@"; }
 ok "web: no session, no answer" "$(code $at/api/overview) $(code -b open_runner_7979=wrong $at/api/overview) $(code -b "$session" $at/api/overview)" "401 401 200"
 ok "web: other pages can't post" "$(code -b "$session" -X POST $at/api/clean)" 403
@@ -102,6 +102,14 @@ ok "result files, page and command line" "$(api "$at/api/jobs/$w/files") $("$run
 ok "web: one result" "$(api "$at/api/jobs/$w/file?path=out/a%20b")" hello
 ok "web: a link that leads out is refused" "$(code -b "$session" "$at/api/jobs/$w/file?path=out/l")" 400
 ok "web: all results" "$(api "$at/api/jobs/$w/results.tar" | tar -tf - | grep -c 'a b')" 1
+kill "$web"; wait "$web" 2>/dev/null
+"$run" web --listen 127.0.0.1:7979 >/dev/null & web=$!
+for _ in $(seq 50); do curl -s -o /dev/null $at/ && break; sleep 0.1; done
+ok "web: still signed in after a restart" "$(code -b "$session" $at/api/overview)" 200
+ok "web: only a hash of the session is kept" "$(grep -c "${session#*=}" "$tmp/settings/sessions.toml") $(stat -c %a "$tmp/settings/sessions.toml")" "0 600"
+echo 'not-a-secret' | "$run" set-login ada >/dev/null
+ok "web: set-login ends the sessions" "$(code -b "$session" $at/api/overview)" 401
+session=$(login ada not-a-secret | grep -o 'open_runner_7979=[0-9a-f]*')
 api -X POST $at/api/logout >/dev/null; ok "web: signing out" "$(code -b "$session" $at/api/overview)" 401
 for _ in 1 2 3 4 5; do login ada nope >/dev/null; done; ok "web: guessing is slowed down" "$(login ada not-a-secret | head -1 | cut -d' ' -f2)" 429
 "$run" fetch "$w" 2>/dev/null; ok "all results on the command line" "$(cat "open-runner-out/$w/out/a b")" hello

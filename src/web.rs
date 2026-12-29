@@ -1,7 +1,7 @@
 //! The web page and its small API. It calls the same functions as the command line and keeps nothing of its own.
 //!
-//! Whoever is signed in can run commands on the box, so every call needs a session, in a cookie that other sites
-//! can't send. Calls that change something also need a header of our own: a page on another port of the same machine counts
+//! Whoever is signed in can run commands on the box, so every call needs a session (see sessions.rs), in a cookie that
+//! other sites can't send. Calls that change something also need a header of our own: a page on another port of the same machine counts
 //! as the same site for the cookie, but can't add that header.
 
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use include_dir::{Dir, include_dir};
@@ -27,6 +27,7 @@ use crate::login::Login;
 use crate::remote::{Host, ended};
 use crate::repos;
 use crate::runners;
+use crate::sessions::{self, Sessions};
 
 /// The built page. `vp build` in web/ makes it, and it is in the repository, so that cargo alone can build the program.
 static PAGE: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
@@ -37,10 +38,8 @@ const LOCK: &str = "no thread panics with the lock";
 
 struct App {
     host: Host,
-    login: Login,
     cookie: String,
-    /// Sessions end when the program does. The newest 100 are kept.
-    sessions: Mutex<Vec<String>>,
+    sessions: Sessions,
     /// Wrong passwords in a row, and when the last one came.
     misses: Mutex<(u32, Option<Instant>)>,
     /// Folders being sent by the page, by a random name. A forgotten one goes when 20 newer ones have come.
@@ -48,13 +47,15 @@ struct App {
     actions: Watcher,
 }
 
-pub fn serve(host: Host, listen: SocketAddr, login: Login) -> Result<()> {
+pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
+    // Better to fail here than at the first sign-in.
+    Login::load()?;
+    let settings = crate::config::folder().context("there is no home folder for the settings")?;
     let server = Server::http(listen).map_err(|e| anyhow!("can't listen on {listen}: {e}"))?;
     let app = App {
         host,
-        login,
         cookie: format!("open_runner_{}", listen.port()),
-        sessions: Mutex::default(),
+        sessions: Sessions::new(settings.join("sessions.toml")),
         misses: Mutex::default(),
         uploads: Mutex::default(),
         actions: Watcher::default(),
@@ -91,9 +92,9 @@ impl App {
             return Ok(message(403, "the X-Open-Runner header is missing"));
         }
         if method == Method::Post && path == "/api/login" {
-            return self.sign_in(body(r)?);
+            return self.sign_in(body(r)?, https(r));
         }
-        let Some(session) = self.session(r) else {
+        let Some((token, login)) = self.session(r)? else {
             return Ok(message(401, "sign in first"));
         };
         if let ["api", "jobs", id, ..] = parts[..] {
@@ -101,8 +102,10 @@ impl App {
         }
         match (&method, &parts[..]) {
             (Method::Post, ["api", "logout"]) => {
-                self.sessions.lock().expect(LOCK).retain(|s| *s != session);
-                Ok(message(200, "signed out"))
+                self.sessions.remove(&token)?;
+                Ok(message(200, "signed out")
+                    .with_header(header("Set-Cookie", &self.cookie("", 0, https(r))))
+                    .boxed())
             }
             (Method::Get, ["api", "repos"]) => Ok(json(
                 200,
@@ -130,7 +133,18 @@ impl App {
                 v["host"] = self.host.name().into();
                 // Extra: the page has to work without it.
                 v["runners"] = serde_json::to_value(runners::read(&self.host).unwrap_or_default())?;
-                Ok(json(200, &v))
+                let answer = json(200, &v);
+                // The page asks for this all the time while it is open, so this is where a session in use is renewed.
+                Ok(match self.sessions.renew(&token, &login, now()) {
+                    Ok(true) => answer
+                        .with_header(header("Set-Cookie", &self.cookie(&token, sessions::LASTS, https(r))))
+                        .boxed(),
+                    Ok(false) => answer,
+                    Err(e) => {
+                        eprintln!("can't renew a session: {e:#}");
+                        answer
+                    }
+                })
             }
             (Method::Get, ["api", "actions"]) => Ok(json(200, &serde_json::to_value(self.actions.report()?)?)),
             (Method::Post, ["api", "uploads"]) => {
@@ -211,37 +225,51 @@ impl App {
     }
 
     /// After five wrong passwords in a row, one more may be tried every 10 seconds.
-    fn sign_in(&self, given: Credentials) -> Result<ResponseBox> {
+    fn sign_in(&self, given: Credentials, https: bool) -> Result<ResponseBox> {
         // The lock is held on purpose: passwords are tried one at a time.
         let mut misses = self.misses.lock().expect(LOCK);
         if misses.0 >= 5 && misses.1.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
             return Ok(message(429, "too many wrong passwords, wait 10 seconds"));
         }
-        if !self.login.fits(&given.username, &given.password) {
+        // Read each time, so that "set-login" takes effect at once.
+        let login = Login::load()?;
+        if !login.fits(&given.username, &given.password) {
             *misses = (misses.0 + 1, Some(Instant::now()));
             return Ok(message(401, "wrong username or password"));
         }
         *misses = (0, None);
-        let session = random()?;
-        let cookie = format!(
-            "{}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000",
-            self.cookie
-        );
-        let mut sessions = self.sessions.lock().expect(LOCK);
-        if sessions.len() >= 100 {
-            sessions.remove(0);
-        }
-        sessions.push(session);
+        let token = random()?;
+        self.sessions.add(&token, &login.mark(), now())?;
         Ok(message(200, "signed in")
-            .with_header(header("Set-Cookie", &cookie))
+            .with_header(header("Set-Cookie", &self.cookie(&token, sessions::LASTS, https)))
             .boxed())
     }
 
-    fn session(&self, r: &Request) -> Option<String> {
-        let sessions = self.sessions.lock().expect(LOCK);
-        let cookies = value(r, "Cookie")?.split(';').filter_map(|c| c.trim().split_once('='));
-        let given: Vec<&str> = cookies.filter(|(k, _)| *k == self.cookie).map(|(_, v)| v).collect();
-        sessions.iter().find(|s| given.iter().any(|g| same(g, s))).cloned()
+    /// The token of the request's session and the mark of the login, when it has one that still holds.
+    fn session(&self, r: &Request) -> Result<Option<(String, String)>> {
+        let Some(cookies) = value(r, "Cookie") else {
+            return Ok(None);
+        };
+        let mut given = cookies
+            .split(';')
+            .filter_map(|c| c.trim().split_once('='))
+            .filter(|(k, _)| *k == self.cookie)
+            .peekable();
+        if given.peek().is_none() {
+            return Ok(None);
+        }
+        let login = Login::load()?.mark();
+        let token = given.find(|(_, v)| self.sessions.holds(v, &login, now()));
+        Ok(token.map(|(_, v)| (v.to_string(), login)))
+    }
+
+    /// Scripts can't read it and other sites can't send it. An age of 0 takes it away.
+    fn cookie(&self, token: &str, age: u64, https: bool) -> String {
+        let secure = if https { "; Secure" } else { "" };
+        format!(
+            "{}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}{secure}",
+            self.cookie
+        )
     }
 
     fn upload(&self, id: &str) -> Result<Arc<TempDir>> {
@@ -391,9 +419,13 @@ fn value<'a>(r: &'a Request, name: &str) -> Option<&'a str> {
         .map(|h| h.value.as_str())
 }
 
-/// Compares without telling by its time how much was right.
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+/// The server itself speaks plain http; a proxy in front that speaks https says so in this header.
+fn https(r: &Request) -> bool {
+    value(r, "X-Forwarded-Proto").is_some_and(|p| p.eq_ignore_ascii_case("https"))
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 fn random() -> Result<String> {
@@ -434,7 +466,6 @@ mod tests {
 
     #[test]
     fn tokens() {
-        assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
         assert_ne!(random().unwrap(), random().unwrap());
     }
 }

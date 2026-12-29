@@ -542,6 +542,7 @@ version = "0.2.2"
 dependencies = [
  "anyhow",
  "argon2",
+ "blake2",
  "clap",
  "ctrlc",
  "form_urlencoded",

@@ -174,6 +174,11 @@ It listens on your own computer, at http://127.0.0.1:7878. Only a hash of the pa
 busy the machine is. It can start a job on a repository or a folder you pick, stop jobs, download results, add repositories
 and change their disk limits, set the memory budget and clean up.
 
+A browser stays signed in, also when it or the server is restarted or updated, until you sign out or it has not opened the
+page for 90 days. The browser keeps a random token, not your password, and `~/.config/open-runner/sessions.toml` has only
+hashes of those tokens. Running `set-login` again signs every browser out. To keep the password too, let your browser's
+password manager save it.
+
 To have it always on, run both on the box itself, and give it an address in your private network (for example Tailscale):
 
 ```sh
