@@ -7,6 +7,7 @@ mod jobs;
 mod login;
 mod remote;
 mod repos;
+mod runners;
 mod upload;
 mod web;
 

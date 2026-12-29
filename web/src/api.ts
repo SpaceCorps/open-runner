@@ -47,10 +47,25 @@ export interface Box {
   jobs_mb: number;
 }
 
+/** A job of a GitHub Actions runner on the box, as in src/runners.rs. */
+export interface RunnerJob {
+  runner: string;
+  started: number;
+  ended: number | null;
+  state: string;
+  /** These four are empty unless the runner logs them. */
+  repo: string;
+  run: string;
+  branch: string;
+  workflow: string;
+  job: string;
+}
+
 export interface Overview {
   host: string;
   box: Box;
   jobs: Job[];
+  runners: { runners: { name: string; online: boolean }[]; jobs: RunnerJob[] };
 }
 
 export interface Repo {

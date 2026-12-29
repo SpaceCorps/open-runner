@@ -26,6 +26,7 @@ use crate::jobs::{self, Options, Source, Spec, check_id, check_out};
 use crate::login::Login;
 use crate::remote::{Host, ended};
 use crate::repos;
+use crate::runners;
 
 /// The built page. `vp build` in web/ makes it, and it is in the repository, so that cargo alone can build the program.
 static PAGE: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
@@ -127,6 +128,8 @@ impl App {
             (Method::Get, ["api", "overview"]) => {
                 let mut v = serde_json::to_value(jobs::overview(&self.host)?)?;
                 v["host"] = self.host.name().into();
+                // Extra: the page has to work without it.
+                v["runners"] = serde_json::to_value(runners::read(&self.host).unwrap_or_default())?;
                 Ok(json(200, &v))
             }
             (Method::Get, ["api", "actions"]) => Ok(json(200, &serde_json::to_value(self.actions.report()?)?)),

@@ -17,6 +17,7 @@ import { Trash2 } from "lucide-react";
 
 import { api, type Overview } from "./api.ts";
 import { ago, gb, isActive, took } from "./format.ts";
+import { RunnerJobs } from "./RunnerJobs.tsx";
 import { Confirm, FormDialog, Meter, State } from "./parts.tsx";
 
 export function Jobs({ overview, refresh }: { overview: Overview; refresh: () => Promise<void> }) {
@@ -103,6 +104,8 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
           </Card>
         </section>
       ) : null}
+
+      <RunnerJobs runners={overview.runners} now={box.now} />
 
       <section aria-labelledby="jobs" className="flex flex-col gap-3">
         <div className="flex min-h-9 items-center justify-between">

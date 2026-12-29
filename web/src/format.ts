@@ -24,7 +24,7 @@ export function span(seconds: number): string {
 }
 
 /** How long a job has run. `now` is the box's clock, as the browser's may be off. */
-export function took(job: Job, now: number): string {
+export function took(job: Pick<Job, "started" | "ended">, now: number): string {
   return job.started === null ? "" : span((job.ended ?? now) - job.started);
 }
 
