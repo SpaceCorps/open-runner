@@ -31,13 +31,13 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def sign_mac(binary, host):
+def build_and_sign_mac(source, binary, host, tag):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*", host), "Use an SSH host alias")
     remote = output("ssh", host, "mktemp -d /tmp/open-runner-sign.XXXXXXXX")
     require(re.fullmatch(r"/tmp/open-runner-sign\.[a-zA-Z0-9]+", remote), "Unexpected temp path")
     try:
-        run("scp", binary, "scripts/sign-macos.sh", f"{host}:{remote}/")
-        run("ssh", host, f"bash {remote}/sign-macos.sh")
+        run("scp", source, "scripts/sign-macos.sh", f"{host}:{remote}/")
+        run("ssh", host, f"bash {remote}/sign-macos.sh {digest(source)} {tag}")
         signed = output("ssh", host, f"cat {remote}/signed.sha256")
         run("scp", f"{host}:{remote}/open-runner", binary)
         require(digest(binary) == signed, "Signed Mac binary changed in transit")
@@ -59,13 +59,17 @@ def publish(tag, run_id, folder):
     mac = os.environ["MAC_SIGN_HOST"]
     run(bash, signer, "--check")
     run("gh", "run", "download", run_id, "-R", REPO, "--pattern", "package-*", "--dir", folder)
-    assets = []
+    packages = {}
     for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", WIN, MAC]:
         name = f"open-runner-{tag}-{target}"
         archive = folder / ("package-" + target) / (name + (".zip" if target == WIN else ".tar.gz"))
-        run("gh", "attestation", "verify", archive, "-R", REPO, "--deny-self-hosted-runners",
+        source = archive.with_name("mac-source.tar.gz") if target == MAC else archive
+        run("gh", "attestation", "verify", source, "-R", REPO, "--deny-self-hosted-runners",
             "--signer-workflow", REPO + "/.github/workflows/release.yml",
             "--source-ref", "refs/tags/" + tag, "--source-digest", sha)
+        packages[target] = (name, source, archive)
+    assets = []
+    for target, (name, source, archive) in packages.items():
         assets.append(archive)
         if target not in (WIN, MAC):
             continue
@@ -87,9 +91,7 @@ def publish(tag, run_id, folder):
                 for doc in docs:
                     z.write(doc, name + "/" + doc)
         else:
-            with tarfile.open(archive) as t:
-                binary.write_bytes(t.extractfile(member).read())
-            sign_mac(binary, mac)
+            build_and_sign_mac(source, binary, mac, tag)
             with tarfile.open(archive, "w:gz") as t:
                 info = t.gettarinfo(str(binary), arcname=member)
                 info.mode = 0o755

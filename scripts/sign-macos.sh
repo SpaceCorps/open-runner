@@ -2,7 +2,19 @@
 # Called over SSH in a private, disposable directory on the signing Mac.
 set -euo pipefail
 cd "$(dirname "$0")"
-chmod 755 open-runner
+[[ "$(uname -sm)" == "Darwin arm64" ]]
+printf '%s  mac-source.tar.gz\n' "$1" | shasum -a 256 -c -
+mkdir source
+tar -xzf mac-source.tar.gz -C source
+(
+  cd source
+  export PATH="$HOME/.cargo/bin:$PATH"
+  cargo test --locked --quiet
+  cargo build --locked --release --quiet
+  cp "${CARGO_TARGET_DIR:-target}/release/open-runner" ..
+)
+test "$(./open-runner --version)" = "open-runner ${2#v}"
+lipo open-runner -verify_arch arm64
 config="${MAC_SIGN_ENV_FILE:-$HOME/.spacecorps-asc/env}"
 setting() {
   sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=[[:space:]]*//p" "$config" |
