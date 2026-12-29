@@ -146,6 +146,13 @@ impl App {
                     }
                 })
             }
+            (Method::Get, ["api", "tasks", machine]) => {
+                ensure!(jobs::project_name(machine) == *machine, "'{machine}' is not a machine");
+                Ok(Response::from_data(self.host.ctl_bytes(&["tasks", machine])?)
+                    .with_header(header("Content-Type", "application/json"))
+                    .with_header(header("Cache-Control", "no-store"))
+                    .boxed())
+            }
             (Method::Get, ["api", "actions"]) => Ok(json(200, &serde_json::to_value(self.actions.report()?)?)),
             (Method::Post, ["api", "uploads"]) => {
                 let id = random()?;

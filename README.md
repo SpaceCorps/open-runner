@@ -188,6 +188,21 @@ open-runner --host local web --listen 100.64.0.5:7878
 **Whoever can sign in can run any command on the box**, so pick a password that is hard to guess. The page speaks plain
 HTTP: don't put it on the open internet.
 
+### Task Manager
+
+**Task Manager** in the sidebar shows what runs on the box and on each registered worker, with the data of
+[RustTaskManager](https://github.com/SpaceCorps/RustTaskManager): Processes, Performance, Ports, Users and Details,
+refreshed every two seconds while you look. It only reads: nothing can be ended or reprioritized from the page. Each
+machine needs RustTaskManager's command line tool, installed once for the user Open Runner logs in as (Rust 1.95 or
+newer):
+
+```sh
+cargo install --locked --git https://github.com/SpaceCorps/RustTaskManager rtm-cli
+```
+
+That user is not root, so disk use of other users' processes, and who owns their ports, show as a dash. Command lines
+are shown as they are, including any secret that a program was given as an argument.
+
 ## GitHub Actions
 
 The web page and `open-runner actions` (`--json` for scripts) show what GitHub Actions is doing: every queued and running

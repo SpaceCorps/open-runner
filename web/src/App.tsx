@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTheme } from "@spacecorps/components/theme";
 import { AppShell, Button, Callout, IconButton } from "@spacecorps/components/ui";
-import { FolderGit2, ListVideo, LogOut, Moon, Plus, Sun, Workflow } from "lucide-react";
+import { Activity, FolderGit2, ListVideo, LogOut, Moon, Plus, Sun, Workflow } from "lucide-react";
 
 import { Actions } from "./Actions.tsx";
 import { api, SignedOut, type Overview } from "./api.ts";
@@ -13,6 +13,7 @@ import { Login } from "./Login.tsx";
 import { NewJob } from "./NewJob.tsx";
 import { text } from "./parts.tsx";
 import { Repos } from "./Repos.tsx";
+import { TaskManager } from "./Tasks.tsx";
 
 function useHash(): string {
   const [hash, setHash] = useState(location.hash);
@@ -69,7 +70,14 @@ export function App() {
   if (!signedIn) return <Login done={() => setSignedIn(true)} />;
 
   const id = /^#\/jobs\/([\w-]+)$/.exec(hash)?.[1];
-  const page = hash === "#/repos" ? "repos" : hash === "#/actions" ? "actions" : "jobs";
+  const machine = /^#\/tasks(?:\/([a-z0-9-]+))?$/.exec(hash);
+  const page = machine
+    ? "tasks"
+    : hash === "#/repos"
+      ? "repos"
+      : hash === "#/actions"
+        ? "actions"
+        : "jobs";
   const active = overview && allJobs(overview).filter((j) => isActive(j.state)).length;
   const signOut = async () => {
     await api.logout().catch(() => undefined);
@@ -108,6 +116,13 @@ export function App() {
                 href: "#/repos",
                 active: page === "repos",
               },
+              {
+                id: "tasks",
+                label: "Task Manager",
+                icon: <Activity />,
+                href: "#/tasks",
+                active: page === "tasks",
+              },
             ],
           },
         ]}
@@ -138,7 +153,9 @@ export function App() {
             ? "Repositories"
             : page === "actions"
               ? "GitHub Actions"
-              : (overview?.host ?? "Jobs")
+              : page === "tasks"
+                ? "Task Manager"
+                : (overview?.host ?? "Jobs")
         }
         headerActions={
           <Button size="sm" onClick={() => setStarting("")}>
@@ -156,7 +173,9 @@ export function App() {
       >
         {page === "actions" ? (
           <Actions />
-        ) : !overview ? null : id ? (
+        ) : !overview ? null : machine ? (
+          <TaskManager overview={overview} machine={machine[1] ?? "local"} />
+        ) : id ? (
           <JobPage key={id} id={id} overview={overview} refresh={refresh} />
         ) : page === "repos" ? (
           <Repos box={overview.box} startJob={setStarting} />
