@@ -17,6 +17,7 @@ const CTL: &str = concat!(
     "set -u\nroot=$HOME/.open-runner\n",
     include_str!("../remote/lib.sh"),
     include_str!("../remote/pool.sh"),
+    include_str!("../remote/dispatch.sh"),
     include_str!("../remote/ctl.sh"),
 );
 

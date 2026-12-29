@@ -20,10 +20,11 @@ use serde_json::json;
 use tempfile::TempDir;
 use tiny_http::{Header, Method, Request, Response, ResponseBox, Server, StatusCode};
 
-use crate::actions::Watcher;
+use crate::actions::{self, Watcher};
 use crate::config::{Config, parse_budget, parse_mb};
 use crate::jobs::{self, Options, Source, Spec, check_id, check_out};
 use crate::login::Login;
+use crate::origin::Origin;
 use crate::remote::{Host, ended};
 use crate::repos;
 use crate::runners;
@@ -58,7 +59,7 @@ pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
         sessions: Sessions::new(settings.join("sessions.toml")),
         misses: Mutex::default(),
         uploads: Mutex::default(),
-        actions: Watcher::default(),
+        actions: Watcher::open_runs(),
     };
     println!("Open Runner for {}: http://{listen}/", app.host.name());
     std::thread::scope(|s| {
@@ -153,7 +154,17 @@ impl App {
                     .with_header(header("Cache-Control", "no-store"))
                     .boxed())
             }
-            (Method::Get, ["api", "actions"]) => Ok(json(200, &serde_json::to_value(self.actions.report()?)?)),
+            // The GitHub jobs that wait for this box.
+            (Method::Get, ["api", "actions"]) => {
+                let mut report = self.actions.report()?;
+                // Reading the runners reads the system log, so only when there is something to sort out.
+                if report.jobs.iter().any(|j| j.state == "queued") {
+                    report.jobs = actions::waiting_for(report.jobs, &runners::read(&self.host)?);
+                } else {
+                    report.jobs.clear();
+                }
+                Ok(json(200, &serde_json::to_value(report)?))
+            }
             (Method::Post, ["api", "uploads"]) => {
                 let id = random()?;
                 let mut uploads = self.uploads.lock().expect(LOCK);
@@ -178,7 +189,8 @@ impl App {
                     let reference = Some(new.reference.trim()).filter(|r| !r.is_empty()).unwrap_or("HEAD");
                     let (commit, settings) = repos::resolve(&self.host, name, reference)?;
                     let spec = Spec::new(new.options, &Config::user()?.with_project(&settings)?)?;
-                    let (id, _) = jobs::submit(&self.host, &spec, &Source::Commit(&commit), name, "web page")?;
+                    let source = Source::Commit(&commit);
+                    let (id, _) = jobs::submit(&self.host, &spec, &source, name, &Origin::web_page())?;
                     return Ok(json(200, &json!({ "id": id })));
                 }
                 let folder = match &new.upload {
@@ -192,7 +204,7 @@ impl App {
                     &spec,
                     &source,
                     &jobs::project_name(&new.project),
-                    "web page",
+                    &Origin::web_page(),
                 )?;
                 self.uploads
                     .lock()

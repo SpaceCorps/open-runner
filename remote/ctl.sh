@@ -28,11 +28,13 @@ list() {
         d=${d%/}
         [ -f "$d/meta" ] || continue
         (
-            SOURCE=
+            SOURCE= FOLDER= REPOSITORY=
             . "$d/meta"
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
+            # A job on a repository of the box is that repository's.
+            [ -z "$COMMIT" ] || REPOSITORY=$(url_of "$PROJECT")
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
                 "$(cat "$d/started" 2>/dev/null)" "$(cat "$d/ended" 2>/dev/null)" "$CPU" "$MEM_MB" "$DISK_MB" "$TIMEOUT" "$PRIORITY" \
-                "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$TITLE"
+                "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$FOLDER" "$REPOSITORY" "$TITLE"
         )
     done
 }
@@ -78,10 +80,18 @@ quiet_git() { GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o Str
 # Without the right to read that log (group adm or systemd-journal) there are no jobs.
 runners() {
     command -v journalctl >/dev/null || return 0
-    systemctl list-units --all --plain --no-legend 'actions.runner.*' 2>/dev/null | while read -r unit _ active _; do
+    # What a queued job of GitHub Actions must ask for to run here.
+    printf 'box\t%s\t%s\n' "$(uname -n)" "$(uname -m)"
+    # Also the stopped ones that are not loaded: a runner that waits to be started still takes jobs, and has old ones.
+    {
+        systemctl list-units --all --plain --no-legend 'actions.runner.*' 2>/dev/null | awk '{ print $1, $3 }'
+        systemctl list-unit-files --no-legend 'actions.runner.*' 2>/dev/null | awk '{ print $1, "inactive" }'
+    } | awk '$1 ~ /[.]service$/ && $1 !~ /@/ && !seen[$1]++' | while read -r unit active; do
         name=${unit%.service}
+        scope=${name#actions.runner.}
+        scope=${scope%.*}
         name=${name##*.}
-        printf 'runner\t%s\t%s\n' "$name" "$active"
+        printf 'runner\t%s\t%s\t%s\n' "$name" "$active" "$scope"
         {
             journalctl -q -u "$unit" --since=-7days -o short-unix --no-pager --grep='Z: (Running job: |Job .* completed with result: )'
             journalctl -q -t open-runner-ci --since=-7days -o short-unix --no-pager --grep="^$name \\| "
@@ -138,6 +148,25 @@ case $cmd in
     worker-remove) unregister "$1" ;;
     overview) refresh_workers; box; workers; echo; list ;;
     box) box ;;
+    room) # max_queued, id, mem_mb, cpu, priority, os, arch, worker of a job not sent yet: prints the queued jobs if it is too many
+        ID=$2 MEM_MB=$3 CPU=$4 PRIORITY=$5 WANT_OS=$6 WANT_ARCH=$7 WANT_WORKER=$8
+        job=$jobs/$ID
+        refresh_workers
+        (
+            flock 9
+            if too_many_queued "$1" && [ -z "$(choose_worker)" ]; then echo "$queued"; fi
+        ) 9> "$root/lock" ;;
+    admission) # id: waits until the box has decided on a new job; a refused one is deleted and the queued jobs printed
+        find_job "$1"
+        n=0
+        while [ ! -f "$dir/state" ] && [ "$n" -lt 600 ]; do
+            sleep 0.1
+            n=$((n + 1))
+        done
+        if [ -f "$dir/refused" ]; then
+            cat "$dir/refused"
+            wipe "$dir"
+        fi ;;
     runners) runners ;;
     tasks) tasks "$1" ;;
     status)

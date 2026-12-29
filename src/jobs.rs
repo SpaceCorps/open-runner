@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, Priority, parse_duration, parse_mb};
+use crate::origin::{self, Origin};
 use crate::remote::{self, Host, quote};
 use crate::upload::{self, Sent};
 
@@ -47,7 +48,33 @@ pub struct Spec {
     pub env: String,
     pub git: bool,
     pub command: Vec<String>,
+    /// Don't join a queue of more than this many jobs.
+    pub max_queued: Option<u32>,
 }
+
+/// The exit code of "run" when the queue is too long and nothing was submitted.
+pub const REFUSED: u8 = 75;
+
+/// Why nothing was submitted: this many jobs are queued.
+#[derive(Debug)]
+pub struct Refused {
+    pub queued: u32,
+    pub max: u32,
+    pub host: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { queued, max, host } = self;
+        write!(
+            f,
+            "not submitted: {queued} job(s) already queued on {host} (max_queued = {max}). \
+             Run the command on this computer instead, or add --queue to queue it anyway."
+        )
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// Selectors match registered capabilities only. They are never connection addresses.
 fn selector(value: Option<String>, default: &Option<String>) -> Result<String> {
@@ -99,6 +126,7 @@ impl Spec {
             env: env_file(config.env.iter().chain(&options.env))?,
             git: options.git,
             command: options.command,
+            max_queued: None,
         })
     }
 }
@@ -124,7 +152,7 @@ pub fn this_computer() -> String {
 }
 
 /// Sends what the job needs and starts it. Returns its id.
-pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, sender: &str) -> Result<(String, Sent)> {
+pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: &Origin) -> Result<(String, Sent)> {
     let id = new_id();
     let (folder, commit) = match source {
         Source::Folder(path) => (Some(*path), ""),
@@ -174,8 +202,8 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, sender: 
     }
     script.push('\n');
 
-    let meta = format!(
-        "ID={id}\nWANT_OS={}\nWANT_ARCH={}\nWANT_WORKER={}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nCOMMIT={}\nSOURCE={}\nTITLE={}\n",
+    let mut meta = format!(
+        "ID={id}\nWANT_OS={}\nWANT_ARCH={}\nWANT_WORKER={}\nPRIORITY={}\nCPU={}\nMEM_MB={}\nDISK_MB={}\nTIMEOUT={}\nIMAGE={}\nPROJECT={}\nCOMMIT={}\nSOURCE={}\nFOLDER={}\nREPOSITORY={}\nTITLE={}\n",
         spec.os,
         spec.arch,
         spec.worker,
@@ -187,9 +215,28 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, sender: 
         quote(&spec.image),
         quote(project),
         commit,
-        quote(&sender.replace(|c: char| c.is_control(), " ")),
+        quote(&origin.sender),
+        quote(&origin.folder),
+        quote(&origin.repository),
         quote(&title),
     );
+
+    if let Some(max) = spec.max_queued {
+        // Asked before anything is sent. The box decides again when the job is there, for those who ask at once.
+        let answer = host.ctl(&[
+            "room",
+            &max.to_string(),
+            &id,
+            &spec.mem_mb.to_string(),
+            &spec.cpu.to_string(),
+            &spec.priority.rank().to_string(),
+            &spec.os,
+            &spec.arch,
+            &spec.worker,
+        ])?;
+        refused(host, max, &answer)?;
+        meta.push_str(&format!("MAX_QUEUED={max}\n"));
+    }
 
     let sent = upload::send(
         host,
@@ -214,7 +261,28 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, sender: 
         ],
     )?;
     host.start(&id)?;
+    if let Some(max) = spec.max_queued {
+        let answer = host
+            .ctl(&["admission", &id])
+            .with_context(|| format!("can't tell whether {id} was accepted; see: open-runner list"))?;
+        refused(host, max, &answer)?;
+    }
     Ok((id, sent))
+}
+
+/// The box answers with the number of queued jobs when it won't take another one, and else with nothing.
+fn refused(host: &Host, max: u32, answer: &str) -> Result<()> {
+    match answer.trim() {
+        "" => Ok(()),
+        n => Err(Refused {
+            queued: n
+                .parse()
+                .with_context(|| format!("the box gave an answer that makes no sense: {n:?}"))?,
+            max,
+            host: host.name().to_string(),
+        }
+        .into()),
+    }
 }
 
 /// A job as the box describes it. Times are in Unix seconds.
@@ -240,12 +308,17 @@ pub struct Job {
     pub commit: String,
     /// The computer that sent it, or "web page". Empty for a job from before this was kept.
     pub source: String,
+    /// The folder it was sent from, on that computer. Empty for a job from before this was kept, from the web page,
+    /// or on a repository of the box.
+    pub folder: String,
+    /// "owner/name" on GitHub of the repository it works on. Empty when that is not known.
+    pub repository: String,
     pub command: String,
 }
 
 impl Job {
     fn parse(line: &str) -> Option<Self> {
-        let f: Vec<&str> = line.splitn(19, '\t').collect();
+        let f: Vec<&str> = line.splitn(21, '\t').collect();
         let [
             id,
             state,
@@ -265,6 +338,8 @@ impl Job {
             arch,
             requested_worker,
             source,
+            folder,
+            repository,
             command,
         ] = f[..]
         else {
@@ -294,6 +369,11 @@ impl Job {
             project: project.into(),
             commit: commit.into(),
             source: source.into(),
+            folder: folder.into(),
+            // For a job on a repository of the box this is that repository's address.
+            repository: origin::slug(repository)
+                .or_else(|| origin::github(repository))
+                .unwrap_or_default(),
             command: command.into(),
         })
     }
@@ -563,7 +643,7 @@ mod tests {
     #[test]
     fn overview_of_the_box() {
         let o = parse_overview(
-            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\t\tlocal\tany\tany\tany\tPC\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\t\tmini\tubuntu\tany\tmini\t\tx\n",
+            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\t\tlocal\tany\tany\tany\tPC\tC:\\a b\to/n\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\t\tmini\tubuntu\tany\tmini\t\t\thttps://t@github.com/o/r.git\tx\n",
         );
         assert_eq!(
             (o.machine.name.as_str(), o.machine.load, o.machine.jobs_mb),
@@ -574,6 +654,11 @@ mod tests {
             (None, Some(5), "high")
         );
         assert_eq!(o.jobs[0].command, "echo a\tb");
+        assert_eq!(
+            (o.jobs[0].folder.as_str(), o.jobs[0].repository.as_str()),
+            (r"C:\a b", "o/n")
+        );
+        assert_eq!((o.jobs[1].folder.as_str(), o.jobs[1].repository.as_str()), ("", "o/r"));
         assert_eq!((o.jobs[1].exit, o.jobs[1].ended), (Some(7), Some(9)));
         assert!(parse_overview("name box\n\n").jobs.is_empty());
     }
@@ -615,7 +700,7 @@ mod tests {
     #[test]
     fn reservations_do_not_reduce_the_coordinators_budget() {
         let o = parse_overview(
-            "worker local online debian x86_64 8 1024 5000\nworker mini offline ubuntu aarch64 4 2048 9000\n\nid\trunning\t\t5\t\t1.5\t300\t10\t60\t2\timg\tp\t\tmini\tubuntu\tany\tany\t\techo\n",
+            "worker local online debian x86_64 8 1024 5000\nworker mini offline ubuntu aarch64 4 2048 9000\n\nid\trunning\t\t5\t\t1.5\t300\t10\t60\t2\timg\tp\t\tmini\tubuntu\tany\tany\t\t\t\techo\n",
         );
         assert_eq!(o.machine.jobs_mb, 0);
         let remote = &o.machine.workers[1];

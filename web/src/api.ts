@@ -21,6 +21,10 @@ export interface Job {
   commit: string;
   /** The computer that sent it, or "web page". Empty for a job from before this was kept. */
   source: string;
+  /** The folder it was sent from, on that computer. Empty when it was not sent from one, or is older. */
+  folder: string;
+  /** "owner/name" on GitHub, empty when that is not known. */
+  repository: string;
   command: string;
 }
 
@@ -71,7 +75,7 @@ export interface Overview {
   host: string;
   box: Box;
   jobs: Job[];
-  runners: { runners: { name: string; online: boolean }[]; jobs: RunnerJob[] };
+  runners: { jobs: RunnerJob[] };
 }
 
 export interface Repo {
@@ -139,6 +143,7 @@ export interface ActionJob {
 export interface ActionsReport {
   configured: boolean;
   now: number;
+  /** Only those that are queued for this machine, the oldest first. */
   jobs: ActionJob[];
   errors: string[];
 }
