@@ -4,6 +4,9 @@
 @import "@spacecorps/components/style.css";
 @import "@spacecorps/components/styles/index.css";
 
+/* The built page is committed; its own classes must not feed the next build, or two builds differ. */
+@source not "../dist";
+
 html,
 body,
 #root {

@@ -81,6 +81,21 @@ open-runner check
 open-runner budget 12G      # the memory all jobs together may use, or "auto": see "How the limits work"
 ```
 
+### Don't pile up a queue
+
+With `max_queued` in `~/.config/open-runner/config.toml`, `open-runner run` refuses to submit when the job would
+have to wait and more than that many jobs are queued on the box already:
+
+```toml
+max_queued = 0     # run only if it starts now, or nothing else is waiting
+```
+
+Nothing is submitted then. The exit code is **75**, and the message says how many jobs are queued, so run the command
+on your own computer instead, or add `--queue` to queue it anyway. A job that can start at once is always accepted,
+and the box decides under its lock, so many clients that submit at the same moment can't all get in. The queue itself
+is not changed. Without `max_queued` every job is queued, as before. A project's `open-runner.toml` can't set it, the
+web page is not bound by it, and a job's own exit code 75 is passed on like any other.
+
 ## One queue for several machines
 
 Keep the same `host` on every client. That Linux box coordinates all jobs and runs jobs itself as
@@ -179,6 +194,10 @@ page for 90 days. The browser keeps a random token, not your password, and `~/.c
 hashes of those tokens. Running `set-login` again signs every browser out. To keep the password too, let your browser's
 password manager save it.
 
+In the list, "Repository / folder" says what a job belongs to: the name of the GitHub repository of the folder it was
+sent from, also from a subfolder or a linked worktree, and else the last part of the folder's path. Point at it to see
+`owner/name` and the whole path on the computer that sent it. Jobs sent before this was kept show their project's name.
+
 To have it always on, run both on the box itself, and give it an address in your private network (for example Tailscale):
 
 ```sh
@@ -188,10 +207,27 @@ open-runner --host local web --listen 100.64.0.5:7878
 **Whoever can sign in can run any command on the box**, so pick a password that is hard to guess. The page speaks plain
 HTTP: don't put it on the open internet.
 
+### Task Manager
+
+**Task Manager** in the sidebar shows what runs on the box and on each registered worker, with the data of
+[RustTaskManager](https://github.com/SpaceCorps/RustTaskManager): Processes, Performance, Ports, Users and Details,
+refreshed every two seconds while you look. It only reads: nothing can be ended or reprioritized from the page. Each
+machine needs RustTaskManager's command line tool, installed once for the user Open Runner logs in as (Rust 1.95 or
+newer):
+
+```sh
+cargo install --locked --git https://github.com/SpaceCorps/RustTaskManager rtm-cli
+```
+
+That user is not root, so disk use of other users' processes, and who owns their ports, show as a dash. Command lines
+are shown as they are, including any secret that a program was given as an argument.
+
 ## GitHub Actions
 
-The web page and `open-runner actions` (`--json` for scripts) show what GitHub Actions is doing: every queued and running
-job, and those of each repository's 10 newest runs, with the branch, runner, waiting time and running time. It only reads.
+The jobs table of the web page shows the GitHub Actions jobs that are queued for this machine: those of the listed
+repositories that ask for labels its runners have (`self-hosted`, `Linux`, the processor, the machine's name) and whose
+owner has a runner on it. `open-runner actions` (`--json` for scripts) shows every queued and running job, and those of
+each repository's 10 newest runs, with the branch, runner, waiting time and running time. Both only read.
 
 1. List the repositories in `~/.config/open-runner/config.toml`, above any `[table]`:
 
@@ -204,7 +240,8 @@ job, and those of each repository's 10 newest runs, with the branch, runner, wai
    `OPEN_RUNNER_GITHUB_TOKEN`.
 
 Do this on the computer that serves the page or runs the command. It needs `curl`. The token never reaches the browser.
-GitHub is asked at most once a minute. One token covers the repositories of one owner.
+GitHub is asked at most once a minute, and less often with so many repositories and runs that this would take more than
+half of the hourly call limit. One fine-grained token covers the repositories of one owner.
 
 ### Costs
 
@@ -231,7 +268,7 @@ It measures the CPU time of the runner's service, not of containers that the job
 
 ### GitHub runners on the box
 
-If [self-hosted runners](https://docs.github.com/actions/hosting-your-own-runners) are services on the box, the start page
+If [self-hosted runners](https://docs.github.com/actions/hosting-your-own-runners) are services on the box, the jobs table
 lists their jobs of the last week too. No token is needed: they come from the system log, which the user must be able to read
 (group `adm` or `systemd-journal`). That log lacks the repository. To show it, with a link to the full log on GitHub, save this
 as a script and name it in the runner's `.env` as `ACTIONS_RUNNER_HOOK_JOB_STARTED=/path/to/job-started.sh`:
@@ -262,13 +299,22 @@ Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 2 hour
 
 ## How the limits work
 
-- **Memory** is a hard limit per job, without swap. Jobs together stay under the budget (75 % of the machine until you
-  set one): a job that doesn't fit waits.
+- **Memory**: with a fixed budget `--mem` is a hard limit per job, without swap. Jobs together stay under the budget
+  (75 % of the machine until you set one): a job that doesn't fit waits.
 - `open-runner budget auto` looks at what is really in use instead: a job starts when a quarter of the machine's memory and
   half of what the job may use are free, however much the running jobs have reserved. That takes
-  other containers and GitHub runners into account too. A full CPU holds back a second job, never the first. Jobs that all grow to their limit at once can then run out of
-  memory. It is for the coordinator; other workers keep their budget. A job sent by an older open-runner still goes by the
-  last fixed budget, so update every computer that sends jobs.
+  other containers and GitHub runners into account too. A full CPU holds back a second job, never the first. It is for
+  the coordinator; other workers keep their budget and hard limits. A job sent by an older open-runner still goes by the
+  last fixed budget and has a hard limit, so update every computer that sends jobs.
+- With `auto`, `--mem` is what a job sets aside to start, **not where it dies**. It may grow while the machine has memory,
+  up to all but an eighth of it (2 GB at least) and up to 2 GB of swap, or to the number of MB in
+  `~/.open-runner/job_max_mb`. When the machine does run out, the kernel kills jobs before other programs. For a job
+  that must not grow, pass `--env OPEN_RUNNER_HARD_MEM=1`. The ceiling is per job: to cap all jobs together, set a limit
+  once on the systemd slice they run in (it needs root, and Docker's systemd cgroup driver):
+
+  ```sh
+  sudo systemctl set-property open-runner.slice MemoryMax=24G MemorySwapMax=4G
+  ```
 - **Priority** decides who leaves the queue first, and who gets more CPU when the box is busy (4 times per step). The
   first job in the queue is never overtaken by a smaller one of the same or lower priority.
 - **Disk** is measured every few seconds and the job is stopped when it is over, so a fast writer can overshoot. A

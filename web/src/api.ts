@@ -22,6 +22,10 @@ export interface Job {
   commit: string;
   /** The computer that sent it, or "web page". Empty for a job from before this was kept. */
   source: string;
+  /** The folder it was sent from, on that computer. Empty when it was not sent from one, or is older. */
+  folder: string;
+  /** "owner/name" on GitHub, empty when that is not known. */
+  repository: string;
   command: string;
 }
 
@@ -38,6 +42,8 @@ export interface Worker {
 }
 
 export interface Box {
+  /** The box's own host name. */
+  name: string;
   workers: Worker[];
   now: number;
   load: number;
@@ -70,7 +76,7 @@ export interface Overview {
   host: string;
   box: Box;
   jobs: Job[];
-  runners: { runners: { name: string; online: boolean }[]; jobs: RunnerJob[] };
+  runners: { jobs: RunnerJob[] };
 }
 
 export interface Repo {
@@ -138,6 +144,7 @@ export interface ActionJob {
 export interface ActionsReport {
   configured: boolean;
   now: number;
+  /** Only those that are queued for this machine, the oldest first. */
   jobs: ActionJob[];
   errors: string[];
 }
@@ -148,6 +155,51 @@ export interface Costs {
   /** The default: GitHub's list price. */
   github: Prices;
 }
+
+/** What `rtm` of RustTaskManager says, see its crates/rtm-cli/src/json.rs. Sizes are bytes, rates bytes per second, and
+ * what the system denies is null. */
+export interface TaskProcess {
+  pid: number;
+  parent: number;
+  name: string;
+  command: string;
+  user: string;
+  state: string;
+  threads: number;
+  cpu_percent: number | null;
+  memory: number | null;
+  read_rate: number | null;
+  write_rate: number | null;
+}
+
+export interface TaskPort {
+  protocol: string;
+  local: string;
+  remote: string | null;
+  /** Empty for UDP. */
+  state: string;
+  pid: number | null;
+  name: string;
+}
+
+export interface TaskStatus {
+  cpu_percent: number;
+  cores_percent: number[];
+  memory: { total: number; used: number; swap_total: number; swap_used: number };
+  disks: { name: string; read_rate: number; write_rate: number }[];
+  networks: { name: string; receive_rate: number; send_rate: number }[];
+  volumes: { mount: string; total: number; free: number }[];
+}
+
+export type Tasks =
+  | { missing: true; host: string }
+  | {
+      missing?: false;
+      host: string;
+      status: TaskStatus;
+      processes: TaskProcess[];
+      ports: TaskPort[];
+    };
 
 /** There is no session, or it has ended. */
 export class SignedOut extends Error {}
@@ -177,6 +229,7 @@ export const api = {
   setPrices: (prices: Prices) => post("prices", prices),
   overview: () => get<Overview>("overview"),
   actions: () => get<ActionsReport>("actions"),
+  tasks: (machine: string) => get<Tasks>(`tasks/${part(machine)}`),
   repos: () => get<{ repos: Repo[]; docker: DockerUse[] }>("repos"),
   addRepo: (url: string, name: string, disk: string) =>
     post<{ name: string }>("repos", { url, name, disk }),

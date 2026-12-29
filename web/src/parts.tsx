@@ -46,6 +46,15 @@ export function State({ state, exit }: { state: string; exit?: number | null }) 
   );
 }
 
+/** A job's repository or folder. Pointing at it shows the whole of it. */
+export function Place({ label, detail }: { label: string; detail: string }) {
+  return (
+    <span title={detail} className="block max-w-48 truncate">
+      {label}
+    </span>
+  );
+}
+
 /** Who created a job. */
 export function Source({ name }: { name: string }) {
   return name ? <Badge variant="outline">{name}</Badge> : <>—</>;

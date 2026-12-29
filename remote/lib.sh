@@ -60,8 +60,11 @@ keep() { # name of the line, its fields
     (IFS=$(printf '\t'); printf '%s\n' "$*") > "$root/history/.$name.$$" && mv "$root/history/.$name.$$" "$root/history/$name"
 }
 remember() { # job folder
-    [ -f "$1/meta" ] && [ -f "$1/started" ] || return 0
     case $root in */.open-runner-worker) return 0 ;; esac
+    # "meta" is run as shell here, outside any container. So only a job's own folder counts: what a job can write,
+    # its "work" folder and its caches, may hold files of these names too.
+    [ "$(cd -P -- "$1/.." 2>/dev/null && pwd -P)" = "$(cd -P -- "$root/jobs" 2>/dev/null && pwd -P)" ] &&
+        [ ! -L "$1" ] && [ -f "$1/meta" ] && [ -f "$1/started" ] || return 0
     (
         ID= PROJECT= COMMIT= CPU= SOURCE= REPOSITORY= TITLE=
         . "$1/meta"

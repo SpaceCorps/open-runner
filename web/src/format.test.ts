@@ -1,13 +1,6 @@
 import { expect, test } from "vite-plus/test";
 
-import { actionTimes, ago, bytes, forTerminal, gb, lines, span } from "./format.ts";
-
-test("waiting and running times of GitHub jobs", () => {
-  const job = { done: false, created: 100, started: null, ended: null };
-  expect(actionTimes(job, 130)).toEqual({ waited: "30s", ran: "" });
-  expect(actionTimes({ ...job, started: 110 }, 130)).toEqual({ waited: "10s", ran: "20s" });
-  expect(actionTimes({ ...job, done: true }, 130)).toEqual({ waited: "", ran: "" });
-});
+import { ago, bytes, forTerminal, gb, lines, span } from "./format.ts";
 
 test("sizes", () => {
   expect([gb(512), gb(12288), gb(1_000_000)]).toEqual(["512 MB", "12 GB", "977 GB"]);

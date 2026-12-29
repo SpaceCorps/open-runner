@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTheme } from "@spacecorps/components/theme";
 import { AppShell, Button, Callout, IconButton } from "@spacecorps/components/ui";
 import {
+  Activity,
   CircleDollarSign,
   FolderGit2,
   ListVideo,
@@ -9,12 +10,10 @@ import {
   Moon,
   Plus,
   Sun,
-  Workflow,
 } from "lucide-react";
 
-import { Actions } from "./Actions.tsx";
 import { Costs } from "./Costs.tsx";
-import { api, SignedOut, type Overview } from "./api.ts";
+import { api, SignedOut, type ActionsReport, type Overview } from "./api.ts";
 import { isActive } from "./format.ts";
 import { allJobs } from "./rows.ts";
 import { JobPage } from "./JobPage.tsx";
@@ -23,6 +22,7 @@ import { Login } from "./Login.tsx";
 import { NewJob } from "./NewJob.tsx";
 import { text } from "./parts.tsx";
 import { Repos } from "./Repos.tsx";
+import { TaskManager } from "./Tasks.tsx";
 
 function useHash(): string {
   const [hash, setHash] = useState(location.hash);
@@ -40,6 +40,8 @@ export function App() {
   const [signedIn, setSignedIn] = useState<boolean>();
   const [overview, setOverview] = useState<Overview>();
   const [trouble, setTrouble] = useState("");
+  const [github, setGithub] = useState<ActionsReport>();
+  const [githubTrouble, setGithubTrouble] = useState("");
   /** The repository to start a job on, "" for none chosen yet. */
   const [starting, setStarting] = useState<string>();
 
@@ -75,19 +77,46 @@ export function App() {
     };
   }, [signedIn, refresh]);
 
+  // Apart from the rest, as GitHub can take a while. The server asks it at most once a minute.
+  useEffect(() => {
+    if (!signedIn) return;
+    let timer = 0;
+    let over = false;
+    const look = async () => {
+      if (!document.hidden) {
+        try {
+          const found = await api.actions();
+          if (!over) {
+            setGithub(found);
+            setGithubTrouble(found.errors.join("; "));
+          }
+        } catch (e) {
+          if (!over && !(e instanceof SignedOut)) setGithubTrouble(text(e));
+        }
+      }
+      if (!over) timer = window.setTimeout(() => void look(), 10_000);
+    };
+    void look();
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  }, [signedIn]);
+
   if (signedIn === undefined) return null;
   if (!signedIn) return <Login done={() => setSignedIn(true)} />;
 
   const id = /^#\/jobs\/([\w-]+)$/.exec(hash)?.[1];
-  const page =
-    hash === "#/repos"
+  const machine = /^#\/tasks(?:\/([a-z0-9-]+))?$/.exec(hash);
+  const page = machine
+    ? "tasks"
+    : hash === "#/repos"
       ? "repos"
-      : hash === "#/actions"
-        ? "actions"
-        : hash === "#/costs"
-          ? "costs"
-          : "jobs";
-  const active = overview && allJobs(overview).filter((j) => isActive(j.state)).length;
+      : hash === "#/costs"
+        ? "costs"
+        : "jobs";
+  const rows = overview && allJobs(overview, github?.jobs);
+  const active = rows?.filter((j) => isActive(j.state)).length;
   const signOut = async () => {
     await api.logout().catch(() => undefined);
     setOverview(undefined);
@@ -112,13 +141,6 @@ export function App() {
                 badge: active || undefined,
               },
               {
-                id: "actions",
-                label: "GitHub Actions",
-                icon: <Workflow />,
-                href: "#/actions",
-                active: page === "actions",
-              },
-              {
                 id: "repos",
                 label: "Repositories",
                 icon: <FolderGit2 />,
@@ -131,6 +153,13 @@ export function App() {
                 icon: <CircleDollarSign />,
                 href: "#/costs",
                 active: page === "costs",
+              },
+              {
+                id: "tasks",
+                label: "Task Manager",
+                icon: <Activity />,
+                href: "#/tasks",
+                active: page === "tasks",
               },
             ],
           },
@@ -160,8 +189,8 @@ export function App() {
         title={
           page === "repos"
             ? "Repositories"
-            : page === "actions"
-              ? "GitHub Actions"
+            : page === "tasks"
+              ? "Task Manager"
               : page === "costs"
                 ? "Costs"
                 : (overview?.host ?? "Jobs")
@@ -180,16 +209,16 @@ export function App() {
           ) : null
         }
       >
-        {page === "actions" ? (
-          <Actions />
-        ) : page === "costs" ? (
+        {page === "costs" ? (
           <Costs />
-        ) : !overview ? null : id ? (
+        ) : !overview || !rows ? null : machine ? (
+          <TaskManager overview={overview} machine={machine[1] ?? "local"} />
+        ) : id ? (
           <JobPage key={id} id={id} overview={overview} refresh={refresh} />
         ) : page === "repos" ? (
           <Repos box={overview.box} startJob={setStarting} />
         ) : (
-          <Jobs overview={overview} refresh={refresh} />
+          <Jobs overview={overview} rows={rows} trouble={githubTrouble} refresh={refresh} />
         )}
       </AppShell>
       {starting === undefined ? null : (
