@@ -18,7 +18,7 @@ import { Trash2 } from "lucide-react";
 import { api, type Overview } from "./api.ts";
 import { ago, gb, isActive, took } from "./format.ts";
 import { allJobs } from "./rows.ts";
-import { Confirm, FormDialog, Meter, Source, State } from "./parts.tsx";
+import { Confirm, FormDialog, Meter, Place, Source, State } from "./parts.tsx";
 
 const FEW = 25;
 
@@ -146,7 +146,7 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
                   <TableHead className="max-sm:hidden">Source</TableHead>
                   <TableHead>State</TableHead>
                   {box.workers.length > 1 ? <TableHead>Worker</TableHead> : null}
-                  <TableHead className="max-md:hidden">Project</TableHead>
+                  <TableHead className="max-md:hidden">Repository / folder</TableHead>
                   <TableHead className="max-md:hidden">Memory</TableHead>
                   <TableHead className="max-sm:hidden">Took</TableHead>
                   <TableHead className="max-md:hidden">Started</TableHead>
@@ -180,8 +180,8 @@ export function Jobs({ overview, refresh }: { overview: Overview; refresh: () =>
                       <State state={j.state} />
                     </TableCell>
                     {box.workers.length > 1 ? <TableCell>{j.worker}</TableCell> : null}
-                    <TableCell className="whitespace-nowrap max-md:hidden" title={j.detail}>
-                      {j.project}
+                    <TableCell className="max-md:hidden">
+                      <Place label={j.place} detail={j.detail} href={j.href} />
                     </TableCell>
                     <TableCell className="whitespace-nowrap max-md:hidden">
                       {j.mem_mb === null ? "—" : gb(j.mem_mb)}

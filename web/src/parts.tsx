@@ -46,6 +46,27 @@ export function State({ state, exit }: { state: string; exit?: number | null }) 
   );
 }
 
+/** A job's repository or folder. Pointing at it shows the whole of it. */
+export function Place({ label, detail, href }: { label: string; detail: string; href: string }) {
+  // Above the link that covers the row, which would otherwise take the pointer and show its own tooltip.
+  const look = "relative z-10 block max-w-48 truncate";
+  return href ? (
+    <a
+      href={href}
+      {...(href.startsWith("#") ? {} : { target: "_blank", rel: "noreferrer" })}
+      tabIndex={-1}
+      title={detail}
+      className={look}
+    >
+      {label}
+    </a>
+  ) : (
+    <span title={detail} className={look}>
+      {label}
+    </span>
+  );
+}
+
 /** Who created a job. */
 export function Source({ name }: { name: string }) {
   return name ? <Badge variant="outline">{name}</Badge> : <>—</>;
