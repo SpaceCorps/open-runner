@@ -242,8 +242,9 @@ export function Jobs(props: {
           ) : null}
         </div>
         {trouble ? (
-          <p className={cn(typeScale.caption, "text-muted-foreground")}>
-            Queued GitHub jobs may be missing: {trouble}
+          // One line: the reason for each repository is there on hover.
+          <p className={cn(typeScale.caption, "truncate text-muted-foreground")} title={trouble}>
+            GitHub did not answer for every repository, so queued GitHub jobs may be missing.
           </p>
         ) : null}
         <DataTable
