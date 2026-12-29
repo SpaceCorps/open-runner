@@ -20,6 +20,7 @@ use serde_json::json;
 use tempfile::TempDir;
 use tiny_http::{Header, Method, Request, Response, ResponseBox, Server, StatusCode};
 
+use crate::actions::Watcher;
 use crate::config::{Config, parse_mb};
 use crate::jobs::{self, Options, Source, Spec, check_id, check_out};
 use crate::login::Login;
@@ -43,6 +44,7 @@ struct App {
     misses: Mutex<(u32, Option<Instant>)>,
     /// Folders being sent by the page, by a random name. A forgotten one goes when 20 newer ones have come.
     uploads: Mutex<Vec<(String, Arc<TempDir>)>>,
+    actions: Watcher,
 }
 
 pub fn serve(host: Host, listen: SocketAddr, login: Login) -> Result<()> {
@@ -54,6 +56,7 @@ pub fn serve(host: Host, listen: SocketAddr, login: Login) -> Result<()> {
         sessions: Mutex::default(),
         misses: Mutex::default(),
         uploads: Mutex::default(),
+        actions: Watcher::default(),
     };
     println!("Open Runner for {}: http://{listen}/", app.host.name());
     std::thread::scope(|s| {
@@ -126,6 +129,7 @@ impl App {
                 v["host"] = self.host.name().into();
                 Ok(json(200, &v))
             }
+            (Method::Get, ["api", "actions"]) => Ok(json(200, &serde_json::to_value(self.actions.report()?)?)),
             (Method::Post, ["api", "uploads"]) => {
                 let id = random()?;
                 let mut uploads = self.uploads.lock().expect(LOCK);

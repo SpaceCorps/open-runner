@@ -44,6 +44,8 @@ pub struct Config {
     pub out: Vec<String>,
     pub cache: Vec<String>,
     pub env: Vec<String>,
+    /// Repositories ("owner/name") whose GitHub Actions jobs are shown.
+    pub actions: Vec<String>,
 }
 
 impl Config {
@@ -73,6 +75,8 @@ impl Config {
             own.host.is_none(),
             "open-runner.toml can't set the host: put it in ~/.config/open-runner/config.toml"
         );
+        // Nor what this computer's GitHub token is used to read.
+        ensure!(own.actions.is_empty(), "open-runner.toml can't set actions");
         // Nor may it ask for a secret from this computer by name.
         if let Some(v) = own.env.iter().find(|v| !v.contains('=')) {
             bail!("open-runner.toml can't pass on {v} from this computer: use --env {v}");
@@ -92,6 +96,7 @@ impl Config {
             out: list(own.out, user.out),
             cache: list(own.cache, user.cache),
             env: list(own.env, user.env),
+            actions: user.actions,
         })
     }
 
@@ -172,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_project_cannot_choose_the_host_or_take_a_secret() {
-        for bad in ["host = \"evil\"", "env = [\"HOME\"]"] {
+        for bad in ["host = \"evil\"", "env = [\"HOME\"]", "actions = [\"a/b\"]"] {
             assert!(Config::default().with_project(bad).is_err(), "{bad}");
         }
     }
