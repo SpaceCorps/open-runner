@@ -69,8 +69,38 @@ soften() {
     sed "/^exec 'docker' 'run' /s/'--memory=[0-9]*m' '--memory-swap=[0-9]*m'/$flags/" run.sh > run.new && mv run.new run.sh
 }
 
+# Packages come from the shared cache when one is set and answers as the job starts, and from the public registries as
+# before when not. Lock files stay the same either way. cargo gets a config file above /work, which a project's own
+# settings win over; pnpm a variable that npm does not read, and npm's only in a folder that pnpm locked. Say no for a
+# job with OPEN_RUNNER_NO_CACHE=1.
+use_cache() {
+    url=$(cache_url cache_url)
+    [ -n "$url" ] && ! grep -qx 'OPEN_RUNNER_NO_CACHE=1' env 2>/dev/null || return 0
+    if ! answers "$url"; then
+        note "the package cache at $url does not answer: packages come from the public registries"
+        return 0
+    fi
+    mkdir -p pkg || return 0
+    printf '[source.crates-io]\nreplace-with = "open-runner-cache"\n[source.open-runner-cache]\nregistry = "sparse+%s/crates/"\n' \
+        "$url" > pkg/cargo.toml
+    flags='-v "$PWD/pkg/cargo.toml:/.cargo/config.toml:ro"'
+    # A project with a registry of its own for every package keeps it.
+    if ! find work -maxdepth 3 -name .npmrc -not -path '*/node_modules/*' -exec grep -q '^registry=' {} \; -print 2>/dev/null |
+        grep -q .; then
+        grep -qi '^pnpm_config_registry=' env 2>/dev/null || flags="$flags '--env=pnpm_config_registry=$url/npm/'"
+        # npm would write the cache's address into its lock file, so it is told only where no such file is.
+        locks=$(find work -maxdepth 3 \( -name pnpm-lock.yaml -o -name package-lock.json -o -name npm-shrinkwrap.json -o \
+            -name yarn.lock \) -not -path '*/node_modules/*' -exec basename {} \; 2>/dev/null | sort -u)
+        [ "$locks" != pnpm-lock.yaml ] || grep -qi '^npm_config_registry=' env 2>/dev/null ||
+            flags="$flags '--env=npm_config_registry=$url/npm/'"
+    fi
+    sed "/^exec 'docker' 'run' /s|'--init'|'--init' $flags|" run.sh > run.new && mv run.new run.sh
+}
+
 : >> log
 echo "$$ $boot" > pid
+# A worker is sent the address with the job; here it is the box's setting.
+[ "${2:-}" = worker ] || { cat "$root/package_cache" 2>/dev/null || :; } > cache_url
 # A job that may be refused gets a state only once it is let in, so that those sent at once don't count each other.
 [ -n "$MAX_QUEUED" ] && [ "${2:-}" != worker ] || set_state queued
 
@@ -142,6 +172,7 @@ fi
 
 ceiling_mb=
 soften
+use_cache
 sh ./run.sh >> log 2>&1 &
 client=$!
 measure "$client" &

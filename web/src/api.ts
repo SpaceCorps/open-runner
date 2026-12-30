@@ -89,6 +89,14 @@ export interface Repo {
   jobs: number;
 }
 
+/** The package cache the box's jobs use, as in src/cache.rs. */
+export interface PackageCache {
+  /** Empty when none is used. */
+  url: string;
+  /** Whether it answers from the box now. */
+  answers: boolean;
+}
+
 export interface DockerUse {
   kind: string;
   size: string;
@@ -193,6 +201,8 @@ export const api = {
   cleanRepo: (name: string) => post(`repos/${part(name)}/clean`),
   removeRepo: (name: string) => post(`repos/${part(name)}/remove`),
   cleanDocker: () => post("docker/clean"),
+  cache: () => get<PackageCache>("cache"),
+  setCache: (url: string) => post<PackageCache>("cache", url),
   startJob: (job: NewJob) => post<{ id: string }>("jobs", job),
   cancel: (id: string) => post(`jobs/${id}/cancel`),
   cleanJobs: () => post("clean"),

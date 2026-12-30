@@ -174,6 +174,31 @@ for _ in 1 2 3 4 5; do login ada nope >/dev/null; done; ok "web: guessing is slo
 ok "machine-readable list" "$("$run" list --json | grep -c "\"id\": \"$w\"")" 1
 ok "status" "$("$run" status | grep -c 'of 0.6 GB of their memory budget')" 1
 
+# The package cache: a real one on the Docker bridge, unless this machine runs one already.
+if [ "${OPEN_RUNNER_HOST:?}" = local ] && ! docker inspect open-runner-cache >/dev/null 2>&1; then
+    gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+    was=$(cat "$HOME/.open-runner/package_cache" 2>/dev/null)
+    url=http://$gateway:7998
+    "$run" cache start --dir "$tmp/packages" --size 1G --listen "$gateway:7998" >/dev/null; ok "a cache starts" $? 0
+    for _ in $(seq 50); do curl -s -o /dev/null "$url/health" && break; sleep 0.2; done
+    "$run" cache use "$url" | grep -q 'it answers'; ok "the box uses it" $? 0
+    seen='cat /.cargo/config.toml 2>/dev/null | grep sparse; echo "[$pnpm_config_registry][$npm_config_registry]"'
+    ok "a job is told of the cache" "$("$run" run "${small[@]}" -- "$seen" 2>/dev/null)" "registry = \"sparse+$url/crates/\"
+[$url/npm/][]"
+    ok "npm's registry only where pnpm locked" "$("$run" run "${small[@]}" -- 'echo "$npm_config_registry"' 2>/dev/null)$(touch pnpm-lock.yaml; "$run" run "${small[@]}" -- 'echo "$npm_config_registry"' 2>/dev/null)" "$url/npm/"
+    rm pnpm-lock.yaml
+    ok "a job can do without" "$("$run" run "${small[@]}" -e OPEN_RUNNER_NO_CACHE=1 -- "$seen" 2>/dev/null)" "[][]"
+    through() { curl -s -D - -o /dev/null "$url/$1" | tr -d '\r' | awk 'NR == 1 { code=$2 } /^X-Package-Cache:/ { hit=$2 } END { print code, hit }'; }
+    ok "a crate comes through the cache, then from it" "$(through crates-dl/itoa/1.0.0/download) $(through crates-dl/itoa/1.0.0/download)" "200 MISS 200 HIT"
+    ok "npm's tarballs are named at the cache" "$(curl -s "$url/npm/is-number" | grep -c "\"$url/npm/is-number/-/")" 1
+    ok "nothing can be put into it" "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -d x "$url/npm/is-number")" 405
+    "$run" cache stop >/dev/null
+    "$run" run "${small[@]}" -- "$seen" > c.log 2>&1
+    ok "without an answer jobs go to the public registries" "$? $(grep -c 'does not answer' c.log) $(grep -c '^\[\]\[\]$' c.log)" "0 1 1"
+    "$run" cache off >/dev/null; [ -z "$was" ] || "$run" cache use "$was" >/dev/null
+    docker run --rm --network none -v "$tmp:/t" --entrypoint rm debian:stable-slim -rf /t/packages
+fi
+
 # Only those of these jobs: the box may be running others.
 left=$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -cFx -f <("$run" list | awk 'NR > 1 { print "open-runner-" $1 }'))
 ok "no container is left" "$left" 0

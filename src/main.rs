@@ -2,6 +2,7 @@
 //! CPU, memory, disk and time limits, and its log and results come back. The machine ("the box") needs only ssh and Docker.
 
 mod actions;
+mod cache;
 mod config;
 mod history;
 mod jobs;
@@ -86,6 +87,11 @@ enum Command {
         #[command(subcommand)]
         command: RepoCommand,
     },
+    /// The shared package cache: which one jobs use, and running one on this computer
+    Cache {
+        #[command(subcommand)]
+        command: Option<CacheCommand>,
+    },
     /// Show or set the memory all jobs together may use, for example 24G
     Budget { memory: Option<String> },
     /// Check that the box is ready
@@ -98,6 +104,28 @@ enum Command {
     },
     /// Set the username and password of the web page (for the page served from this computer)
     SetLogin { username: String },
+}
+
+#[derive(Subcommand)]
+enum CacheCommand {
+    /// Run a cache on this computer, in Docker (on another one: run this command there)
+    Start {
+        /// Where the packages are kept (default: ~/.open-runner/package-cache)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The most it keeps
+        #[arg(long, default_value = "50G")]
+        size: String,
+        /// Address to listen on; name one of a private network to keep others out
+        #[arg(long, default_value = "0.0.0.0:7879")]
+        listen: SocketAddr,
+    },
+    /// Stop the cache on this computer; its packages stay
+    Stop,
+    /// Make the box's jobs use the cache at this address, for example http://192.168.1.10:7879
+    Use { url: String },
+    /// Use no cache
+    Off,
 }
 
 #[derive(Subcommand)]
@@ -235,6 +263,22 @@ fn real_main() -> Result<u8> {
         show_actions(json)?;
         return Ok(0);
     }
+    // A cache runs on the computer the command is typed on.
+    match &cli.command {
+        Command::Cache {
+            command: Some(CacheCommand::Start { dir, size, listen }),
+        } => {
+            cache::start(dir.clone(), parse_mb(size)?, *listen)?;
+            return Ok(0);
+        }
+        Command::Cache {
+            command: Some(CacheCommand::Stop),
+        } => {
+            cache::stop()?;
+            return Ok(0);
+        }
+        _ => {}
+    }
     let config = Config::user()?;
     let host = Host::new(cli.host.as_deref().or(config.host.as_deref()).context(
         "no box is set: use --host user@box, OPEN_RUNNER_HOST, or host = \"user@box\" in ~/.config/open-runner/config.toml",
@@ -270,6 +314,23 @@ fn real_main() -> Result<u8> {
         }
         Command::Clean { docker } => host.ctl_inherit(&[if docker { "docker-clean" } else { "clean" }])?,
         Command::Repo { command } => repo(&host, command)?,
+        Command::Cache { command } => {
+            let setting = match command {
+                Some(CacheCommand::Use { url }) => cache::set(&host, &url)?,
+                Some(CacheCommand::Off) => cache::set(&host, "")?,
+                None => cache::get(&host)?,
+                Some(CacheCommand::Start { .. } | CacheCommand::Stop) => {
+                    unreachable!("handled before the box is needed")
+                }
+            };
+            match (setting.url.as_str(), setting.answers) {
+                ("", _) => println!("Jobs use no package cache."),
+                (url, true) => println!("Jobs use the package cache at {url}; it answers."),
+                (url, false) => println!(
+                    "Jobs are to use the package cache at {url}, but it does not answer from the box. Until it does, they use the public registries."
+                ),
+            }
+        }
         Command::Budget { memory } => {
             let mb = match memory {
                 Some(m) => host.ctl(&["budget", &parse_budget(&m)?])?,

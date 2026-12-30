@@ -550,6 +550,7 @@ dependencies = [
  "ignore",
  "include_dir",
  "jiff",
+ "package-cache",
  "rpassword",
  "serde",
  "serde_json",
@@ -557,6 +558,21 @@ dependencies = [
  "tempfile",
  "tiny_http",
  "toml",
+]
+
+[[package]]
+name = "package-cache"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
+name = "package-cache-tests"
+version = "0.1.0"
+dependencies = [
+ "package-cache",
+ "tempfile",
 ]
 
 [[package]]

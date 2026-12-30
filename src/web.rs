@@ -21,6 +21,7 @@ use tempfile::TempDir;
 use tiny_http::{Header, Method, Request, Response, ResponseBox, Server, StatusCode};
 
 use crate::actions::{self, Watcher};
+use crate::cache;
 use crate::config::{Config, parse_budget, parse_mb};
 use crate::history;
 use crate::jobs::{self, Options, Source, Spec, check_id, check_out};
@@ -147,6 +148,11 @@ impl App {
                 Ok(message(200, self.host.ctl(&[&format!("repo-{action}"), name])?.trim()))
             }
             (Method::Post, ["api", "docker", "clean"]) => Ok(message(200, self.host.ctl(&["docker-clean"])?.trim())),
+            (Method::Get, ["api", "cache"]) => Ok(json(200, &serde_json::to_value(cache::get(&self.host)?)?)),
+            (Method::Post, ["api", "cache"]) => {
+                let url: String = body(r)?;
+                Ok(json(200, &serde_json::to_value(cache::set(&self.host, &url)?)?))
+            }
             (Method::Get, ["api", "overview"]) => {
                 let mut v = serde_json::to_value(jobs::overview(&self.host)?)?;
                 v["host"] = self.host.name().into();
