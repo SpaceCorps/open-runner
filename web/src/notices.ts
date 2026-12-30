@@ -29,15 +29,26 @@ const BUSY_DISK = 50;
 function about(job: Job, autoBudget: boolean): Omit<Notice, "key" | "job"> | undefined {
   const project = job.project;
   switch (job.state) {
-    case "disk-full":
+    case "disk-full": {
+      // Two limits can stop a job: its project's, with caches and old jobs, or its own --disk.
+      const repo = /^repo:(\d+)$/.exec(job.why ?? "")?.[1];
+      if (repo) {
+        const gb = Math.round(Number(repo) / 1024);
+        return {
+          title: `${project} ran out of disk`,
+          advice: `The project may use ${gb} GB with its caches and jobs. Give it more, or delete the old ones, then run the job again.`,
+          fixes: [
+            { do: "limit", project, gb: gb * 2 },
+            { do: "clean", project },
+          ],
+        };
+      }
       return {
         title: `${project} ran out of disk`,
-        advice: `It may use ${Math.round(job.disk_mb / 1024)} GB. Give it more, or delete its old caches and jobs, then run it again.`,
-        fixes: [
-          { do: "limit", project, gb: Math.round(job.disk_mb / 1024) * 2 },
-          { do: "clean", project },
-        ],
+        advice: `The job may use ${Math.round(job.disk_mb / 1024)} GB. Run it again with a higher --disk.`,
+        fixes: [{ do: "clean", project }],
       };
+    }
     case "out-of-memory":
       return {
         title: `${project} ran out of memory`,
