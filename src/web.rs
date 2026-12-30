@@ -39,7 +39,7 @@ const THREADS: usize = 16;
 const MAX_JSON: u64 = 1 << 20;
 /// How often the history is brought up to date without anyone looking: before the system log and the folders of old
 /// jobs are gone.
-const COLLECT: Duration = Duration::from_secs(3600);
+const COLLECT: Duration = Duration::from_secs(60);
 
 const LOCK: &str = "no thread panics with the lock";
 
