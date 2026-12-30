@@ -1,6 +1,6 @@
 # Shared by supervise.sh and ctl.sh, and sent in front of them. Both set $root (the folder of Open Runner on the box) first.
 boot=$(cat /proc/sys/kernel/random/boot_id)
-DEFAULT_LIMIT_MB=51200
+DEFAULT_LIMIT_MB=102400
 
 # True when the supervisor of the job in folder $1 still runs (and the box has not restarted since).
 alive() {

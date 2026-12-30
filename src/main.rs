@@ -110,7 +110,7 @@ enum RepoCommand {
         #[arg(long)]
         name: Option<String>,
         /// The most disk it may use, with caches, jobs and everything else builds leave behind
-        #[arg(long, default_value = "50G")]
+        #[arg(long, default_value = "100G")]
         disk: String,
     },
     /// List repositories and folders that had jobs, with the disk they use

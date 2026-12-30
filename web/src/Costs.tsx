@@ -19,7 +19,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { api, type Costs as Report } from "./api.ts";
 import { gb, span, words } from "./format.ts";
-import { FormDialog, text } from "./parts.tsx";
+import { FormDialog, Loading, text } from "./parts.tsx";
 import {
   byOwner,
   calendar,
@@ -64,8 +64,11 @@ function details(job: CostJob): string {
   return [job.repository, started, where, state].filter(Boolean).join(" · ");
 }
 
+/** What the box last said, shown at once when the page is opened again while it is read anew. */
+let last: Report | undefined;
+
 export function Costs() {
-  const [report, setReport] = useState<Report>();
+  const [report, setReport] = useState<Report | undefined>(last);
   const [trouble, setTrouble] = useState("");
   const [unit, setUnit] = useState<Unit>("month");
   const [date, setDate] = useState(() => startOf("day", new Date()));
@@ -82,6 +85,7 @@ export function Costs() {
       try {
         const next = await api.costs();
         if (over) return;
+        last = next;
         setReport(next);
         setTrouble("");
       } catch (e) {
@@ -101,7 +105,8 @@ export function Costs() {
       {trouble}
     </Callout>
   ) : null;
-  if (!report) return <div className="p-4 md:p-6">{failed ?? "Reading the history…"}</div>;
+  if (!report)
+    return <div className="p-4 md:p-6">{failed ?? <Loading what="Reading the history…" />}</div>;
 
   const { jobs, prices, github } = report;
   const today = startOf("day", new Date()).getTime();
