@@ -121,7 +121,7 @@ impl Spec {
             cpu,
             mem_mb: parse_mb(&or(&options.mem, &config.mem, "8G"))?,
             disk_mb: parse_mb(&or(&options.disk, &config.disk, "40G"))?,
-            timeout: parse_duration(&or(&options.timeout, &config.timeout, "2h"))?,
+            timeout: parse_duration(&or(&options.timeout, &config.timeout, "4h"))?,
             image,
             priority: options.priority.or(config.priority).unwrap_or(Priority::Normal),
             outs,
