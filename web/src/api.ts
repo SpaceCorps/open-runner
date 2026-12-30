@@ -26,6 +26,8 @@ export interface Job {
   folder: string;
   /** "owner/name" on GitHub, empty when that is not known. */
   repository: string;
+  /** Of a failed job: "tests", "build" or "command" (not found), empty when its log doesn't say. */
+  why?: string;
   command: string;
 }
 

@@ -20,3 +20,16 @@ test("a log keeps its bytes and gets carriage returns", () => {
   const text = new TextDecoder().decode(forTerminal(new TextEncoder().encode("é\nb\n")));
   expect(text).toBe("é\r\nb\r\n");
 });
+
+test("a failed command is told apart from a job that died", async () => {
+  const { stateName } = await import("./format.ts");
+  expect(["failed", "lost", "done"].map((s) => stateName(s))).toEqual([
+    "failed",
+    "died: lost",
+    "done",
+  ]);
+  expect([stateName("failed", "tests"), stateName("failed", "command")]).toEqual([
+    "tests failed",
+    "command not found",
+  ]);
+});

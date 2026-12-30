@@ -321,12 +321,14 @@ pub struct Job {
     pub folder: String,
     /// "owner/name" on GitHub of the repository it works on. Empty when that is not known.
     pub repository: String,
+    /// Of a failed job: "tests", "build" or "command" (not found), empty when its log doesn't say.
+    pub why: String,
     pub command: String,
 }
 
 impl Job {
     fn parse(line: &str) -> Option<Self> {
-        let f: Vec<&str> = line.splitn(21, '\t').collect();
+        let f: Vec<&str> = line.splitn(22, '\t').collect();
         let [
             id,
             state,
@@ -348,6 +350,7 @@ impl Job {
             source,
             folder,
             repository,
+            why,
             command,
         ] = f[..]
         else {
@@ -382,6 +385,7 @@ impl Job {
             repository: origin::slug(repository)
                 .or_else(|| origin::github(repository))
                 .unwrap_or_default(),
+            why: why.into(),
             command: command.into(),
         })
     }
@@ -657,7 +661,7 @@ mod tests {
     #[test]
     fn overview_of_the_box() {
         let o = parse_overview(
-            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\t\tlocal\tany\tany\tany\tPC\tC:\\a b\to/n\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\t\tmini\tubuntu\tany\tmini\t\t\thttps://t@github.com/o/r.git\tx\n",
+            "name box\nload 1.5\nbudget_mb 900\n\na\trunning\t\t5\t\t2\t300\t10\t60\t2\timg\tp\t\tlocal\tany\tany\tany\tPC\tC:\\a b\to/n\t\techo a\tb\nb\tfailed\t7\t5\t9\t1\t200\t10\t60\t1\timg\tp\t\tmini\tubuntu\tany\tmini\t\t\thttps://t@github.com/o/r.git\ttests\tx\n",
         );
         assert_eq!(
             (o.machine.name.as_str(), o.machine.load, o.machine.jobs_mb),
@@ -714,7 +718,7 @@ mod tests {
     #[test]
     fn reservations_do_not_reduce_the_coordinators_budget() {
         let o = parse_overview(
-            "worker local online debian x86_64 8 1024 5000\nworker mini offline ubuntu aarch64 4 2048 9000\n\nid\trunning\t\t5\t\t1.5\t300\t10\t60\t2\timg\tp\t\tmini\tubuntu\tany\tany\t\t\t\techo\n",
+            "worker local online debian x86_64 8 1024 5000\nworker mini offline ubuntu aarch64 4 2048 9000\n\nid\trunning\t\t5\t\t1.5\t300\t10\t60\t2\timg\tp\t\tmini\tubuntu\tany\tany\t\t\t\t\techo\n",
         );
         assert_eq!(o.machine.jobs_mb, 0);
         let remote = &o.machine.workers[1];

@@ -38,6 +38,17 @@ export function ago(time: number, now: number): string {
 
 export const words = (state: string) => state.replaceAll("-", " ").replaceAll("_", " ");
 
+/** The states of a job that never got to say how it went. */
+export const DIED = ["lost", "out-of-memory", "disk-full", "timeout"];
+
+/** A job's state as shown: a command that ran and failed is told apart from a job that was cut off. */
+export function stateName(state: string, why = ""): string {
+  if (DIED.includes(state)) return `died: ${words(state)}`;
+  if (state !== "failed") return words(state);
+  if (why === "command") return "command not found";
+  return why ? `${why} failed` : "failed";
+}
+
 /** The lines of a text field that have something in them. */
 export const lines = (text: string) =>
   text
