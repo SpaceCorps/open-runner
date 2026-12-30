@@ -152,7 +152,9 @@ export interface ActionsReport {
 export interface Costs {
   jobs: CostJob[];
   prices: Prices;
-  /** The default: GitHub's list price. */
+  /** The price until another is saved. */
+  default: Prices;
+  /** GitHub's list price for its standard runner. */
   github: Prices;
 }
 
