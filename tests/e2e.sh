@@ -109,7 +109,11 @@ at=http://127.0.0.1:7979
 "$run" web --listen 127.0.0.1:7979 >/dev/null 2>&1; ok "web: it doesn't start without a login" $? 125
 echo 'not-a-secret' | "$run" set-login ada >/dev/null
 ok "web: only a hash is kept" "$(grep -c not-a-secret "$tmp/settings/login.toml") $(stat -c %a "$tmp/settings/login.toml")" "0 600"
-"$run" web --listen 127.0.0.1:7979 >/dev/null & web=$!
+# A stand-in for RustTaskManager's command line tool, which says what it was asked for.
+mkdir "$tmp/bin"
+printf '#!/bin/sh\necho "{\\"version\\":1,\\"args\\":\\"$*\\"}"\n' >"$tmp/bin/rtm"
+chmod +x "$tmp/bin/rtm"
+PATH="$tmp/bin:$PATH" "$run" web --listen 127.0.0.1:7979 >/dev/null & web=$!
 for _ in $(seq 50); do curl -s -o /dev/null $at/ && break; sleep 0.1; done
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 login() { curl -s -D - -o /dev/null -H 'X-Open-Runner: 1' -d "{\"username\":\"$1\",\"password\":\"$2\"}" $at/api/login; }
@@ -130,7 +134,13 @@ ok "result files, page and command line" "$(api "$at/api/jobs/$w/files") $("$run
 ok "web: one result" "$(api "$at/api/jobs/$w/file?path=out/a%20b")" hello
 ok "web: a link that leads out is refused" "$(code -b "$session" "$at/api/jobs/$w/file?path=out/l")" 400
 ok "web: all results" "$(api "$at/api/jobs/$w/results.tar" | tar -tf - | grep -c 'a b')" 1
-ok "web: task manager, with rtm or without" "$(api "$at/api/tasks/local" | grep -c '"host":') $(code -b "$session" $at/api/tasks/nope) $(code -b "$session" $at/api/tasks/..%2Fx)" "1 400 400"
+ok "web: task manager: a reading" "$(api --compressed $at/api/tasks/local)" '{"version":1,"args":"reading"}'
+ok "web: task manager: with the ports" "$(api --compressed "$at/api/tasks/local?ports=1")" '{"version":1,"args":"reading --ports"}'
+printf '#!/bin/sh\necho "error: unrecognized subcommand" >&2\nexit 2\n' >"$tmp/bin/rtm"
+ok "web: task manager: an old rtm" "$(api --compressed $at/api/tasks/local | grep -c '"outdated":true')" 1
+ok "web: task manager: only for machines, and signed in" "$(code -b "$session" $at/api/tasks/nope) $(code -b "$session" $at/api/tasks/..%2Fx) $(code $at/api/tasks/local)" "400 400 401"
+policy() { curl -s -D - -o /dev/null "$at/$1" | grep -i '^content-security-policy:'; }
+ok "web: only the frame of the task manager may compile WebAssembly" "$(policy '' | grep -c wasm) $(policy taskmanager/index.html | grep -c "'wasm-unsafe-eval'.*frame-ancestors 'self'")" "0 1"
 kill "$web"; wait "$web" 2>/dev/null
 "$run" web --listen 127.0.0.1:7979 >/dev/null & web=$!
 for _ in $(seq 50); do curl -s -o /dev/null $at/ && break; sleep 0.1; done
