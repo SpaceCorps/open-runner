@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end checks against a real box: OPEN_RUNNER_HOST=user@box tests/e2e.sh [path to open-runner]
-# It sets the memory budget to 600 MB while it runs, so don't point it at a box that is in use.
+# It sets the memory budget to 600 MB while it runs, so it refuses a box that has jobs running or waiting.
 set -u
 run=${1:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/open-runner}
 tmp=$(mktemp -d); web=; trap '[ -z "$web" ] || kill $web; rm -rf "$tmp"' EXIT
@@ -17,7 +17,19 @@ export OPEN_RUNNER_CONFIG_DIR=$tmp/settings
 on_box() { if [ "${OPEN_RUNNER_HOST:?}" = local ]; then sh -c "$1"; else ssh "$OPEN_RUNNER_HOST" "$1"; fi; }
 
 "$run" check >/dev/null || exit 1
+listed=$("$run" list --json) || exit 1
+if printf %s "$listed" | grep -qE '"state": *"(running|queued|starting)"'; then
+    echo "not testing: $OPEN_RUNNER_HOST has jobs running or waiting, and these checks would reject others" >&2; exit 1
+fi
 old=$("$run" budget); case $old in *'has room'*) old=auto ;; *) old=$(echo "$old" | grep -o '[0-9]*')M ;; esac
+had=$(on_box 'cat "$HOME/.open-runner/job_max_mb" 2>/dev/null')
+# However this ends, the box gets its settings back.
+restore() {
+    "$run" budget "$old" >/dev/null
+    if [ -n "$had" ]; then on_box "echo $had > \"\$HOME/.open-runner/job_max_mb\""; else on_box 'rm -f "$HOME/.open-runner/job_max_mb"'; fi
+}
+trap '[ -z "$web" ] || kill $web; restore; rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
 "$run" budget 600M >/dev/null
 
 out=$("$run" run "${small[@]}" -e "MSG=it's \$HOME" --out out -- 'cat link; ls -A | tr "\n" " "; echo "$MSG"; mkdir out; echo r > out/r' 2>/dev/null)
@@ -165,7 +177,6 @@ d=$("$run" run -d "${small[@]}" -- 'sleep 60' 2>/dev/null); until_state "$d" run
 ok "automatic budget: the first job starts" "$(state "$d")" running
 "$run" cancel "$d" >/dev/null; until_state "$d" cancelled
 # --mem is what is set aside, not a wall. The ceiling is made small here, so that the machine is never filled.
-had=$(on_box 'cat "$HOME/.open-runner/job_max_mb" 2>/dev/null')
 on_box 'echo 800 > "$HOME/.open-runner/job_max_mb"'
 grow='head -c 400M /dev/zero | tail >/dev/null'
 "$run" run "${small[@]}" -- "$grow" > soft.log 2>&1; ok "automatic budget: a job may grow past --mem" $? 0
@@ -173,7 +184,5 @@ grow='head -c 400M /dev/zero | tail >/dev/null'
 ok "automatic budget: a hard limit can be asked for" "$(grep -c 'its limit is 256 MB' soft.log)" 1
 "$run" run "${small[@]}" -- 'tail /dev/zero' > soft.log 2>&1
 ok "automatic budget: a job can't take everything" "$(grep -c 'may use up to 800 MB' soft.log)" 1
-if [ -n "$had" ]; then on_box "echo $had > \"\$HOME/.open-runner/job_max_mb\""; else on_box 'rm "$HOME/.open-runner/job_max_mb"'; fi
 "$run" clean >/dev/null
-"$run" budget "$old" >/dev/null
 [ $fails = 0 ] && echo "all good" || { echo "$fails failed"; exit 1; }
