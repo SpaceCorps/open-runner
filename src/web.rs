@@ -170,6 +170,7 @@ impl App {
                 &json!({
                     "jobs": self.history()?,
                     "prices": Prices::load(&self.prices)?,
+                    "default": prices::DEFAULT,
                     "github": prices::GITHUB_LINUX,
                 }),
             )),

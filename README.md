@@ -246,10 +246,14 @@ a fifth of the hourly call limit. One fine-grained token covers the repositories
 ### Costs
 
 The page's "Costs" shows what each job would theoretically cost, on a calendar with totals per day, week and month for each
-organization (the owner of the job's repository; a sent folder without a known repository is "No repository"). The price of
-a CPU second is that of GitHub's hosted Linux x64 runner,
-[$0.006 per minute for 2 vCPUs](https://docs.github.com/en/billing/reference/actions-runner-pricing) as listed on
-2026-12-29, so $0.00005; you can change it on the page (it is kept in `~/.config/open-runner/prices.toml`).
+organization (the owner of the job's repository; a sent folder without a known repository is "No repository").
+
+The default price is $0.009 per minute for 2 vCPUs, so $0.000075 per CPU second, and a job costs at least $0.009 for each
+started minute. That is 1.5 times GitHub's standard Linux x64 runner
+([$0.006 per minute for 2 cores](https://docs.github.com/en/billing/reference/actions-runner-pricing), and $0.082 for 32
+cores, $0.0026 per core, as listed on 2026-12-30). The factor is for a faster machine: in PassMark's single thread rating a
+Ryzen 9 9955HX scores about 4390 and an EPYC 7763, a CPU of hosted runners, about 2520, and jobs timed on both ran 1.3 to
+1.4 times as fast. You can change the price on the page (it is kept in `~/.config/open-runner/prices.toml`).
 
 CPU time and peak memory are read from each job's cgroup while it runs (cgroup v2, Docker on the same system as the job's
 folder). A job without a measurement, such as an older one, is marked as an estimate: it counts as if it had kept 2 CPUs

@@ -38,8 +38,11 @@ describe("prices", () => {
     expect(perCpuSecond(github)).toBeCloseTo(0.00005, 10);
   });
 
-  test("a measured job costs its CPU time, whatever it took", () => {
+  test("a measured job costs its CPU time, and at least its started minutes", () => {
     expect(cost(job({ cpu_seconds: 1000 }), github)).toBeCloseTo(0.05, 10);
+    expect(cost(job({ cpu_seconds: 1 }), github)).toBeCloseTo(0.012, 10);
+    const ours = { per_minute: 0.009, vcpus: 2 };
+    expect(cost(job({ cpu_seconds: 1 }), ours)).toBeGreaterThan(hosted(job({}), github));
   });
 
   test("a job without a measurement is as busy as the hosted runner, or as its own limit", () => {
@@ -56,8 +59,8 @@ describe("prices", () => {
 
   test("totals say how much of them is estimated, per organization", () => {
     const jobs = [job({ cpu_seconds: 100 }), job({ owner: "other", cpu_seconds: 900 }), job({})];
-    expect(total(jobs, github)).toMatchObject({ jobs: 3, estimated: 1, cpuSeconds: 1180 });
-    expect(byOwner(jobs, github).map((o) => [o.owner, o.jobs])).toEqual([
+    expect(total(jobs, github, github)).toMatchObject({ jobs: 3, estimated: 1, cpuSeconds: 1180 });
+    expect(byOwner(jobs, github, github).map((o) => [o.owner, o.jobs])).toEqual([
       ["other", 1],
       ["org", 2],
     ]);
