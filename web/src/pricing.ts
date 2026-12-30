@@ -38,12 +38,16 @@ export function cpuSeconds(job: CostJob, prices: Prices): number {
   return job.cpu_seconds ?? lasted(job) * Math.min(job.cpus ?? prices.vcpus, prices.vcpus);
 }
 
-export const cost = (job: CostJob, prices: Prices) =>
-  cpuSeconds(job, prices) * perCpuSecond(prices);
-
-/** What the hosted runner would bill for the job: its time, rounded up to whole minutes. */
+/** What a runner of this price would bill for the job: its time, rounded up to whole minutes. */
 export const hosted = (job: CostJob, prices: Prices) =>
   Math.ceil(lasted(job) / 60) * prices.per_minute;
+
+/**
+ * The CPU time at its price, and at least the price of the job's minutes. So a job that mostly waits, and holds its place
+ * on the machine, is never cheaper here than on a runner of the same minutes.
+ */
+export const cost = (job: CostJob, prices: Prices) =>
+  Math.max(cpuSeconds(job, prices) * perCpuSecond(prices), hosted(job, prices));
 
 export interface Total {
   jobs: number;
@@ -53,19 +57,23 @@ export interface Total {
   hosted: number;
 }
 
-export function total(jobs: CostJob[], prices: Prices): Total {
+export function total(jobs: CostJob[], prices: Prices, github: Prices): Total {
   const sum: Total = { jobs: jobs.length, estimated: 0, cpuSeconds: 0, cost: 0, hosted: 0 };
   for (const job of jobs) {
     if (job.cpu_seconds === null) sum.estimated += 1;
     sum.cpuSeconds += cpuSeconds(job, prices);
     sum.cost += cost(job, prices);
-    sum.hosted += hosted(job, prices);
+    sum.hosted += hosted(job, github);
   }
   return sum;
 }
 
 /** The totals of each organization, the most expensive first. */
-export function byOwner(jobs: CostJob[], prices: Prices): (Total & { owner: string })[] {
+export function byOwner(
+  jobs: CostJob[],
+  prices: Prices,
+  github: Prices,
+): (Total & { owner: string })[] {
   const owners = new Map<string, CostJob[]>();
   for (const job of jobs) {
     const mine = owners.get(job.owner);
@@ -73,7 +81,7 @@ export function byOwner(jobs: CostJob[], prices: Prices): (Total & { owner: stri
     else owners.set(job.owner, [job]);
   }
   return [...owners]
-    .map(([owner, theirs]) => ({ owner, ...total(theirs, prices) }))
+    .map(([owner, theirs]) => ({ owner, ...total(theirs, prices, github) }))
     .sort((a, b) => b.cost - a.cost || a.owner.localeCompare(b.owner));
 }
 

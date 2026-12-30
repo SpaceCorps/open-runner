@@ -107,10 +107,11 @@ export function Costs() {
   const { jobs, prices, github } = report;
   const today = startOf("day", new Date()).getTime();
   const shown = within(jobs, unit, date);
-  const sum = total(shown, prices);
+  const sum = total(shown, prices, github);
   const from = startOf(unit, date).getTime();
   const to = shift(unit, date, 1).getTime();
-  const own = prices.per_minute !== github.per_minute || prices.vcpus !== github.vcpus;
+  const own =
+    prices.per_minute !== report.default.per_minute || prices.vcpus !== report.default.vcpus;
 
   return (
     <div className="flex flex-col gap-6 p-4 md:p-6">
@@ -120,12 +121,16 @@ export function Costs() {
       >
         <span>
           Theoretical cost at ${prices.per_minute} per minute for {prices.vcpus} vCPUs (
-          {`$${Number(perCpuSecond(prices).toPrecision(3))}`} per CPU second).{" "}
-          {own ? "Your own price; " : null}
+          {`$${Number(perCpuSecond(prices).toPrecision(3))}`} per CPU second), and at least $
+          {prices.per_minute} per started minute of a job.{" "}
+          {own
+            ? "Your own price. "
+            : "1.5 times GitHub's standard runner, as this machine's threads are faster. "}
           <a className="underline" href={PRICE_SOURCE} target="_blank" rel="noreferrer">
             GitHub lists
           </a>{" "}
-          ${github.per_minute} for its {github.vcpus}-core Linux runner.
+          ${github.per_minute} per minute for {github.vcpus} cores, and $0.082 for 32 cores ($0.0026
+          per core).
         </span>
         <Button size="sm" variant="outline" onClick={() => setPricing(true)}>
           Change price
@@ -179,7 +184,7 @@ export function Costs() {
           ))}
           {calendar(date).flatMap(({ monday, days }) => [
             ...days.map((d) => {
-              const its = total(within(jobs, "day", d), prices);
+              const its = total(within(jobs, "day", d), prices, github);
               // In the month view every day of the page would be marked, which says nothing.
               const picked = unit !== "month" && d.getTime() >= from && d.getTime() < to;
               return (
@@ -226,7 +231,7 @@ export function Costs() {
                 "min-w-0 truncate rounded-md bg-muted/50 p-1 text-left font-medium tabular-nums hover:bg-muted",
               )}
             >
-              {usd(total(within(jobs, "week", monday), prices).cost)}
+              {usd(total(within(jobs, "week", monday), prices, github).cost)}
             </button>,
           ])}
         </div>
@@ -249,11 +254,11 @@ export function Costs() {
                   <TableHead>Jobs</TableHead>
                   <TableHead className="max-sm:hidden">CPU time</TableHead>
                   <TableHead>Cost</TableHead>
-                  <TableHead className="max-md:hidden">Same time on GitHub, per minute</TableHead>
+                  <TableHead className="max-md:hidden">On GitHub's 2-core runner</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {[...byOwner(shown, prices), { owner: null, ...sum }].map((o) => (
+                {[...byOwner(shown, prices, github), { owner: null, ...sum }].map((o) => (
                   <TableRow
                     key={o.owner ?? "total "}
                     className={cn(o.owner === null && "font-medium")}
@@ -337,13 +342,14 @@ export function Costs() {
       <p className={cn(typeScale.caption, "text-muted-foreground")}>
         A job counts on the day it started, once it has ended. CPU time is measured from the job's
         cgroup; containers that a GitHub job starts are not in it. An estimate takes the job to have
-        kept {prices.vcpus} CPUs busy (or its limit, if lower) for as long as it ran.
+        kept {prices.vcpus} CPUs busy (or its limit, if lower) for as long as it ran. The last
+        column is the same minutes on GitHub's standard runner, not allowing for its slower speed.
       </p>
 
       {pricing ? (
         <FormDialog
           title="Price"
-          description={`GitHub's list price for its hosted Linux x64 runner is $${github.per_minute} per minute for ${github.vcpus} vCPUs.`}
+          description={`The default is $${report.default.per_minute} per minute for ${report.default.vcpus} vCPUs. GitHub's list price for its standard Linux x64 runner is $${github.per_minute}.`}
           button="Save"
           close={() => setPricing(false)}
           submit={async (form) => {
