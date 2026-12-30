@@ -1,0 +1,42 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #f0f2f5;
+  color: #1b1b1b;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  html,
+  body {
+    background: #202020;
+    color: #fff;
+  }
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#note {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 2rem;
+  text-align: center;
+}
+
+#note[hidden] {
+  display: none;
+}
+
+code {
+  overflow-wrap: anywhere;
+}

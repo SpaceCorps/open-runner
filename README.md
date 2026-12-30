@@ -209,18 +209,23 @@ HTTP: don't put it on the open internet.
 
 ### Task Manager
 
-**Task Manager** in the sidebar shows what runs on the box and on each registered worker, with the data of
-[RustTaskManager](https://github.com/SpaceCorps/RustTaskManager): Processes, Performance, Ports, Users and Details,
-refreshed every two seconds while you look. It only reads: nothing can be ended or reprioritized from the page. Each
-machine needs RustTaskManager's command line tool, installed once for the user Open Runner logs in as (Rust 1.95 or
-newer):
+**Task Manager** in the sidebar is [RustTaskManager](https://github.com/SpaceCorps/RustTaskManager) itself, for the box
+and for each registered worker: its own interface, compiled to WebAssembly, with its Processes, Performance, History,
+Ports, Users, Details and Settings pages. The machine is read every two seconds (the speed is in its Settings) while the
+page is visible. It only reads: ending, suspending and reprioritizing processes and starting programs are greyed out.
+History starts when you open the page, and program icons are the generic one. Each machine needs RustTaskManager's
+command line tool, installed once for the user Open Runner logs in as (Rust 1.95 or newer), and `gzip`:
 
 ```sh
 cargo install --locked --git https://github.com/SpaceCorps/RustTaskManager rtm-cli
 ```
 
 That user is not root, so disk use of other users' processes, and who owns their ports, show as a dash. Command lines
-are shown as they are, including any secret that a program was given as an argument.
+are shown as they are (the first 2048 characters), including any secret that a program was given as an argument.
+
+The interface is built from the commit in `web/taskmanager.rev`. To take a newer one, put it there and run
+`scripts/taskmanager.sh` (needs Docker), then `pnpm build` in `web/`. The result is committed, about 2 MB compressed,
+so that `cargo install` needs no other tools; CI checks that it is what that commit builds.
 
 ## GitHub Actions
 

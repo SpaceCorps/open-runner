@@ -28,7 +28,8 @@ export default defineConfig({
       treeshake: { moduleSideEffects: (id) => !/components[^/]*\/dist\/.*\.mjs$/.test(id) },
     },
   },
-  lint: { ignorePatterns: ["dist/**"] },
-  fmt: { ignorePatterns: ["dist/**"] },
+  // The files under public/assets are built by scripts/taskmanager.sh.
+  lint: { ignorePatterns: ["dist/**", "public/assets/**"] },
+  fmt: { ignorePatterns: ["dist/**", "public/assets/**"] },
   test: { include: ["src/**/*.test.ts"] },
 });
