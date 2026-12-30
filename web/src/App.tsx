@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTheme } from "@spacecorps/components/theme";
 import { AppShell, Button, Callout, IconButton } from "@spacecorps/components/ui";
-import { Activity, FolderGit2, ListVideo, LogOut, Moon, Plus, Sun } from "lucide-react";
+import {
+  Activity,
+  CircleDollarSign,
+  FolderGit2,
+  ListVideo,
+  LogOut,
+  Moon,
+  Plus,
+  Sun,
+} from "lucide-react";
 
+import { Costs } from "./Costs.tsx";
 import { api, SignedOut, type ActionsReport, type Overview } from "./api.ts";
 import { isActive } from "./format.ts";
 import { allJobs } from "./rows.ts";
@@ -98,7 +108,13 @@ export function App() {
 
   const id = /^#\/jobs\/([\w-]+)$/.exec(hash)?.[1];
   const machine = /^#\/tasks(?:\/([a-z0-9-]+))?$/.exec(hash);
-  const page = machine ? "tasks" : hash === "#/repos" ? "repos" : "jobs";
+  const page = machine
+    ? "tasks"
+    : hash === "#/repos"
+      ? "repos"
+      : hash === "#/costs"
+        ? "costs"
+        : "jobs";
   const rows = overview && allJobs(overview, github?.jobs);
   const active = rows?.filter((j) => isActive(j.state)).length;
   const signOut = async () => {
@@ -130,6 +146,13 @@ export function App() {
                 icon: <FolderGit2 />,
                 href: "#/repos",
                 active: page === "repos",
+              },
+              {
+                id: "costs",
+                label: "Costs",
+                icon: <CircleDollarSign />,
+                href: "#/costs",
+                active: page === "costs",
               },
               {
                 id: "tasks",
@@ -168,7 +191,9 @@ export function App() {
             ? "Repositories"
             : page === "tasks"
               ? "Task Manager"
-              : (overview?.host ?? "Jobs")
+              : page === "costs"
+                ? "Costs"
+                : (overview?.host ?? "Jobs")
         }
         headerActions={
           <Button size="sm" onClick={() => setStarting("")}>
@@ -184,7 +209,9 @@ export function App() {
           ) : null
         }
       >
-        {!overview || !rows ? null : machine ? (
+        {page === "costs" ? (
+          <Costs />
+        ) : !overview || !rows ? null : machine ? (
           <TaskManager overview={overview} machine={machine[1] ?? "local"} />
         ) : id ? (
           <JobPage key={id} id={id} overview={overview} refresh={refresh} />

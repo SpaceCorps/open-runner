@@ -48,8 +48,40 @@ project_mb() {
     { printf '%s\n' "$root/projects/$1"; jobs_of "$1"; } | tr '\n' '\0' | du -scm --files0-from=- 2>/dev/null | awk 'END { print $1 + 0 }'
 }
 
+# The address of a repository of the box, "" for a project of sent folders.
+url_of() { (URL=; [ ! -f "$root/projects/$1/conf" ] || . "$root/projects/$1/conf"; echo "$URL"); }
+
+# One line per job that ran, in history/, which outlives the job's folder: what "Costs" counts. Tab separated: see
+# history::parse. A worker keeps none, as its coordinator does.
+keep() { # name of the line, its fields
+    mkdir -p "$root/history" || return 0
+    name=$1
+    shift
+    (IFS=$(printf '\t'); printf '%s\n' "$*") > "$root/history/.$name.$$" && mv "$root/history/.$name.$$" "$root/history/$name"
+}
+remember() { # job folder
+    case $root in */.open-runner-worker) return 0 ;; esac
+    # "meta" is run as shell here, outside any container. So only a job's own folder counts: what a job can write,
+    # its "work" folder and its caches, may hold files of these names too.
+    [ "$(cd -P -- "$1/.." 2>/dev/null && pwd -P)" = "$(cd -P -- "$root/jobs" 2>/dev/null && pwd -P)" ] &&
+        [ ! -L "$1" ] && [ -f "$1/meta" ] && [ -f "$1/started" ] || return 0
+    (
+        ID= PROJECT= COMMIT= CPU= SOURCE= REPOSITORY= TITLE=
+        . "$1/meta"
+        # A job on a repository of the box is that repository's. A password in its address stays out.
+        [ -z "$COMMIT" ] || REPOSITORY=$(url_of "$PROJECT" | sed 's#//[^/@]*@#//#')
+        usec= peak=
+        [ ! -s "$1/usage" ] || read -r usec peak < "$1/usage"
+        end=$(cat "$1/ended" 2>/dev/null || stat -c %Y "$1/log" 2>/dev/null)
+        state=lost
+        [ ! -f "$1/exit" ] || state=$(cat "$1/state")
+        keep "$ID" "$ID" open-runner "$REPOSITORY" "$PROJECT" "$state" "$(cat "$1/started")" "$end" "$CPU" "$usec" "$peak" "$SOURCE" "$TITLE"
+    )
+}
+
 # Deletes a folder. A job that was cut off may have left files of the container's root in it: Docker deletes those.
 wipe() {
+    remember "$1"
     rm -rf -- "$1" 2>/dev/null && return
     image=$(docker images -q | head -n 1)
     [ -z "$image" ] || docker run --rm --network none --user 0 --entrypoint rm -v "$(dirname "$1"):/wipe" "$image" -rf "/wipe/$(basename "$1")" >/dev/null 2>&1

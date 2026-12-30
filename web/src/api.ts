@@ -1,4 +1,5 @@
 /** The calls of `open-runner web`. The fields are those of the Rust structs, in src/jobs.rs and src/repos.rs. */
+import type { CostJob, Prices } from "./pricing.ts";
 
 export interface Job {
   id: string;
@@ -148,6 +149,15 @@ export interface ActionsReport {
   errors: string[];
 }
 
+export interface Costs {
+  jobs: CostJob[];
+  prices: Prices;
+  /** The price until another is saved. */
+  default: Prices;
+  /** GitHub's list price for its standard runner. */
+  github: Prices;
+}
+
 /** There is no session, or it has ended. */
 export class SignedOut extends Error {}
 
@@ -172,6 +182,8 @@ const part = encodeURIComponent;
 export const api = {
   login: (username: string, password: string) => post("login", { username, password }),
   logout: () => post("logout"),
+  costs: () => get<Costs>("costs"),
+  setPrices: (prices: Prices) => post("prices", prices),
   overview: () => get<Overview>("overview"),
   actions: () => get<ActionsReport>("actions"),
   repos: () => get<{ repos: Repo[]; docker: DockerUse[] }>("repos"),

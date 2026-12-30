@@ -3,9 +3,11 @@
 
 mod actions;
 mod config;
+mod history;
 mod jobs;
 mod login;
 mod origin;
+mod prices;
 mod remote;
 mod repos;
 mod runners;

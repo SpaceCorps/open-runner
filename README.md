@@ -246,7 +246,34 @@ each repository's 10 newest runs, with the branch, runner, waiting time and runn
 
 Do this on the computer that serves the page or runs the command. It needs `curl`. The token never reaches the browser.
 GitHub is asked at most once a minute, and less often with so many repositories and runs that this would take more than
-half of the hourly call limit. One fine-grained token covers the repositories of one owner.
+a fifth of the hourly call limit. One fine-grained token covers the repositories of one owner.
+
+### Costs
+
+The page's "Costs" shows what each job would theoretically cost, on a calendar with totals per day, week and month for each
+organization (the owner of the job's repository; a sent folder without a known repository is "No repository").
+
+The default price is $0.009 per minute for 2 vCPUs, so $0.000075 per CPU second, and a job costs at least $0.009 for each
+started minute. That is 1.5 times GitHub's standard Linux x64 runner
+([$0.006 per minute for 2 cores](https://docs.github.com/en/billing/reference/actions-runner-pricing), and $0.082 for 32
+cores, $0.0026 per core, as listed on 2026-12-30). The factor is for a faster machine: in PassMark's single thread rating a
+Ryzen 9 9955HX scores about 4390 and an EPYC 7763, a CPU of hosted runners, about 2520, and jobs timed on both ran 1.3 to
+1.4 times as fast. You can change the price on the page (it is kept in `~/.config/open-runner/prices.toml`).
+
+CPU time and peak memory are read from each job's cgroup while it runs (cgroup v2, Docker on the same system as the job's
+folder). A job without a measurement, such as an older one, is marked as an estimate: it counts as if it had kept 2 CPUs
+busy, or its `--cpu` limit if lower. The history is kept in `~/.open-runner/history` on the box, one small file per job,
+and stays when jobs are deleted.
+
+For the jobs of GitHub runners on the box, add to the script that the runner's `.env` names as
+`ACTIONS_RUNNER_HOOK_JOB_STARTED`, and to the one for `ACTIONS_RUNNER_HOOK_JOB_COMPLETED`, a copy of
+[scripts/github-runner-usage.sh](scripts/github-runner-usage.sh):
+
+```sh
+sh /usr/local/lib/open-runner/github-runner-usage.sh started      # or: completed
+```
+
+It measures the CPU time of the runner's service, not of containers that the job starts in Docker.
 
 ### GitHub runners on the box
 

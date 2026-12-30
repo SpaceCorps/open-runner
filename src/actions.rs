@@ -18,9 +18,11 @@ use crate::config::{self, Config};
 use crate::runners::Runners;
 
 /// GitHub allows 5000 calls an hour, so a report is made at most this often, and less often when it takes so many
-/// calls that reports would take more than half of those.
+/// calls that reports would take more than a fifth of those: the token is the user's, and their other tools need the rest.
 const FRESH: Duration = Duration::from_secs(60);
-const CALLS_AN_HOUR: u64 = 2500;
+const CALLS_AN_HOUR: u64 = 1000;
+/// How long to leave GitHub alone once it has said that there were too many calls.
+const REFUSED: Duration = Duration::from_secs(600);
 /// How many of a repository's newest runs are shown, besides all that are queued or running.
 const RECENT: u32 = 10;
 
@@ -125,7 +127,10 @@ impl Watcher {
         }
         self.calls.store(0, Ordering::Relaxed);
         let report = self.ask(&Config::user()?.actions)?;
-        let good_for = good_for(self.calls.load(Ordering::Relaxed));
+        let mut good_for = good_for(self.calls.load(Ordering::Relaxed));
+        if report.errors.iter().any(|e| e.contains("rate limit")) {
+            good_for = good_for.max(REFUSED);
+        }
         *last = Some((Instant::now(), good_for, report.clone()));
         Ok(report)
     }
@@ -357,6 +362,7 @@ fn get<T: DeserializeOwned>(path: &str, token: &str) -> Result<T> {
     match status {
         "200" => serde_json::from_str(body).context("GitHub's answer is not as expected"),
         "401" => bail!("GitHub does not accept the token"),
+        "403" | "429" if body.contains("rate limit") => bail!("GitHub refused: too many calls were made (rate limit)"),
         "403" | "429" => bail!("GitHub refused: the token may not read Actions here, or too many calls were made"),
         "404" => bail!("not found, or the token may not see it"),
         other => bail!("GitHub answered with error {other}"),
@@ -414,7 +420,7 @@ mod tests {
     #[test]
     fn many_calls_make_reports_rarer() {
         assert_eq!(good_for(10), FRESH);
-        assert_eq!(good_for(100), Duration::from_secs(144));
+        assert_eq!(good_for(100), Duration::from_secs(360));
     }
 
     #[test]

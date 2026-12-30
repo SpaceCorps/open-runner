@@ -16,7 +16,33 @@ finish() { # state, exit code
     date +%s > ended
     printf '%s\n' "$2" > exit
     set_state "$1"
+    remember "$job"
     exit 0
+}
+
+# CPU time and the most memory of the job's container, from its cgroup, into the file "usage": "microseconds bytes".
+# The cgroup goes when the container ends, so it is read for as long as it runs: the last 0.2 seconds may be missing.
+# Where the cgroup can't be read there is no file, and the cost is an estimate.
+measure() { # pid of the docker client
+    cgroup= usec= peak=0
+    while kill -0 "$1" 2>/dev/null; do
+        if [ -z "$cgroup" ]; then
+            found=$(docker inspect -f '{{.State.Pid}} {{.Id}}' "$container" 2>/dev/null)
+            path=$(sed -n 's/^0:://p' "/proc/${found%% *}/cgroup" 2>/dev/null)
+            # Only a cgroup that is named after this container: never one of something else.
+            case $path in *"${found##* }"*) [ -z "$found" ] || cgroup=/sys/fs/cgroup$path ;; esac
+        fi
+        if [ -n "$cgroup" ]; then
+            while read -r key value; do
+                [ "$key" != usage_usec ] || usec=$value
+            done 2>/dev/null < "$cgroup/cpu.stat"
+            bytes=
+            read -r bytes 2>/dev/null < "$cgroup/memory.peak" || read -r bytes 2>/dev/null < "$cgroup/memory.current"
+            [ "${bytes:-0}" -le "$peak" ] || peak=$bytes
+            [ -z "$usec" ] || echo "$usec $peak" > usage
+        fi
+        sleep 0.2
+    done
 }
 
 # With an automatic budget --mem is what has to be free for the job to start, not where it dies. It may grow while the
@@ -109,6 +135,8 @@ ceiling_mb=
 soften
 sh ./run.sh >> log 2>&1 &
 client=$!
+measure "$client" &
+meter=$!
 checked=$started
 pause=5
 result=
@@ -148,6 +176,7 @@ while kill -0 "$client" 2>/dev/null; do
 done
 wait "$client"
 code=$?
+wait "$meter"
 
 if [ -z "$result" ]; then
     if [ "$code" -eq 0 ]; then
