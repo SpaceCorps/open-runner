@@ -425,6 +425,10 @@ pub struct Machine {
     pub now: u64,
     pub threads: u64,
     pub load: f64,
+    /// Threads that compute right now; not known for an older box.
+    pub cpu_busy: Option<f64>,
+    /// Percent of the time in which everything waited for the disk.
+    pub disk_wait: u64,
     pub mem_mb: u64,
     pub mem_free_mb: u64,
     pub disk_mb: u64,
@@ -463,6 +467,8 @@ fn parse_overview(text: &str) -> Overview {
             "now" => m.now = n,
             "threads" => m.threads = n,
             "load" => m.load = value.parse().unwrap_or(0.0),
+            "cpu_busy" => m.cpu_busy = value.parse().ok(),
+            "disk_wait" => m.disk_wait = value.parse().unwrap_or(0),
             "mem_mb" => m.mem_mb = n,
             "mem_free_mb" => m.mem_free_mb = n,
             "disk_mb" => m.disk_mb = n,

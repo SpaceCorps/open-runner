@@ -47,6 +47,8 @@ export interface Box {
   workers: Worker[];
   now: number;
   load: number;
+  cpu_busy?: number | null;
+  disk_wait?: number;
   threads: number;
   mem_mb: number;
   mem_free_mb: number;

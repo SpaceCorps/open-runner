@@ -599,7 +599,10 @@ fn status(host: &Host, json: bool) -> Result<()> {
     let count = |s: &str| o.jobs.iter().filter(|j| j.state == s).count();
     let gb = |mb: u64| mb as f64 / 1024.0;
     println!("{}: {} running, {} waiting", m.name, count("running"), count("queued"));
-    println!("CPU     load {:.1} on {} threads", m.load, m.threads);
+    match m.cpu_busy {
+        Some(busy) => println!("CPU     {busy:.1} of {} threads busy, load {:.1}", m.threads, m.load),
+        None => println!("CPU     load {:.1} on {} threads", m.load, m.threads),
+    }
     println!("Memory  {:.1} of {:.1} GB free", gb(m.mem_free_mb), gb(m.mem_mb));
     if m.budget_auto {
         println!("Jobs    {:.1} GB of memory reserved, automatic budget", gb(m.jobs_mb));

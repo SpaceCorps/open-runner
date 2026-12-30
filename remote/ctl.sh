@@ -48,6 +48,13 @@ box() {
     echo "now $(date +%s)"
     echo "threads $(nproc)"
     echo "load $(cut -d' ' -f1 /proc/loadavg)"
+    # The threads that compute right now. The load above also counts those that wait for the disk.
+    { grep '^cpu ' /proc/stat; sleep 0.2; grep '^cpu ' /proc/stat; } | awk -v threads="$(nproc)" '
+        { all = 0; for (i = 2; i <= 9; i++) all += $i; idle = $5 + $6 }
+        NR == 1 { all0 = all; idle0 = idle }
+        NR == 2 && all > all0 { printf "cpu_busy %.1f\n", threads * (1 - (idle - idle0) / (all - all0)) }'
+    # The part of the last 10 seconds in which every task that wanted to run waited for the disk.
+    awk '/^full/ { sub("avg10=", "", $2); printf "disk_wait %d\n", $2 }' /proc/pressure/io 2>/dev/null
     awk '/^MemTotal/ { print "mem_mb", int($2 / 1024) } /^MemAvailable/ { print "mem_free_mb", int($2 / 1024) }' /proc/meminfo
     df -Pm "$root" | awk 'NR == 2 { print "disk_mb", $2; print "disk_free_mb", $4 }'
     echo "budget_mb $(budget_mb)"
