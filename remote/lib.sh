@@ -88,6 +88,20 @@ wipe() {
     rm -rf -- "$1"
 }
 
+# Deletes the work folders that ended jobs left, unless they were to be kept. Not one that changed in the last ten
+# minutes (someone may be fetching from it), nor one whose container still runs without its supervisor.
+sweep_work() (
+    flock -n 6 || exit 0
+    for d in "$root"/jobs/*/; do
+        d=${d%/}
+        [ -d "$d/work" ] && [ ! -L "$d/work" ] && ended "$d" || continue
+        ! grep -qx 'KEEP_WORK=1' "$d/meta" 2>/dev/null || continue
+        [ -z "$(find "$d" -maxdepth 0 -mmin -10 2>/dev/null)" ] || continue
+        [ "$(docker inspect -f '{{.State.Running}}' "open-runner-${d##*/}" 2>/dev/null)" != true ] || continue
+        wipe "$d/work"
+    done
+) 6> "$root/sweep.lock"
+
 # True when a job of project $1 other than $2 runs now.
 busy() {
     jobs_of "$1" | (

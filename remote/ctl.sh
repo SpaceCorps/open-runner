@@ -64,7 +64,8 @@ locate() {
     from=$dir/work
     [ -e "$dir/results/$1" ] && from=$dir/results
     { [ -e "$from/$1" ] || [ -L "$from/$1" ]; } && inside "$dir" "$(dirname "$from/$1")" && return
-    echo "open-runner: $1 is not in $found (inside a cache, only --out brings it back)" >&2
+    echo "open-runner: $1 is not in $found. Only what --out names is kept after a job ends; for other files use" \
+        "'run --keep-work' (inside a cache, only --out brings it back)" >&2
     exit 4
 }
 

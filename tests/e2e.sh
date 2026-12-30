@@ -37,6 +37,13 @@ ok "exit code of a good job" $? 0
 ok "files, .gitignore, environment" "$out" "hello
 .gitignore in.txt link it's \$HOME"
 ok "results come back" "$(cat open-runner-out/*/out/r)" r
+first=$("$run" list | awk 'NR == 2 { print $1 }')
+kept() { on_box 'cd "$HOME/.open-runner/jobs/'"$1"'" && ls -d work results log exit 2>/dev/null | tr "\n" " "'; }
+ok "the work folder goes with the job, log and results stay" "$(kept "$first")" "exit log results "
+"$run" fetch "$first" in.txt >/dev/null 2>&1; ok "other files are gone" $(($? != 0)) 1
+"$run" run "${small[@]}" --keep-work -- 'echo more > more' 2>/dev/null
+second=$("$run" list | awk 'END { print $1 }')
+"$run" fetch "$second" more 2>/dev/null; ok "--keep-work: other files can be fetched" "$(cat "open-runner-out/$second/more")" more
 "$run" run "${small[@]}" -- sh -c 'exit 7' 2>/dev/null; ok "exit code of a failed job" $? 7
 # Where a job came from is kept as text: nothing in a folder's name is run, on either side.
 odd=$tmp/$'it\'s "a" $(touch pwned) `id` \\n\nend'
@@ -105,8 +112,8 @@ ok "a job on a tag" "$(app --ref v1 -- 'cat f' 2>/dev/null)" one
 app --ref nope -- true >/dev/null 2>&1; ok "an unknown branch is an error" $? 125
 on_box "cd '$src' && echo three > f && git commit -qam 3"; ok "a new commit is found" "$(app -- 'cat f' 2>/dev/null)" three
 
-app -- 'head -c 100M /dev/zero > left' 2>/dev/null; app -- 'head -c 100M /dev/zero > left' 2>/dev/null
-before=$(used used_mb); app -- 'head -c 60M /dev/zero > keep/a; head -c 100M /dev/zero > left' > g.log 2>&1
+app --keep-work -- 'head -c 100M /dev/zero > left' 2>/dev/null; app --keep-work -- 'head -c 100M /dev/zero > left' 2>/dev/null
+before=$(used used_mb); app --keep-work -- 'head -c 60M /dev/zero > keep/a; head -c 100M /dev/zero > left' > g.log 2>&1
 ok "leftovers count, and go before the limit is reached" "$? $((before >= 200)) $(($(used used_mb) <= 300)) $(grep -c 'cleaned up' g.log)" "0 1 1 1"
 ok "the cache is spared while other leftovers do" "$(app -- 'ls keep' 2>/dev/null | grep -v ^open-runner:)" a
 app -- 'head -c 250M /dev/zero > keep/b; sleep 60' > g.log 2>&1; ok "a job that needs more than the limit stops" "$(grep -c 'open-runner: disk-full' g.log)" 1
