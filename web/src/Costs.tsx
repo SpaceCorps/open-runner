@@ -18,6 +18,7 @@ import {
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { api, type Costs as Report } from "./api.ts";
+import { CostGraph } from "./CostGraph.tsx";
 import { gb, span, words } from "./format.ts";
 import { FormDialog, Loading, text } from "./parts.tsx";
 import {
@@ -178,6 +179,8 @@ export function Costs() {
           ))}
         </div>
       </div>
+
+      <CostGraph jobs={jobs} unit={unit} day={date} prices={prices} />
 
       <Card className="p-2">
         <div className="grid grid-cols-8 gap-1" aria-label="Calendar">

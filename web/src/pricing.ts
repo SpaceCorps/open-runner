@@ -109,6 +109,39 @@ export function within(jobs: CostJob[], unit: Unit, date: Date): CostJob[] {
   return jobs.filter((job) => job.started >= from && job.started < to);
 }
 
+export interface Bar {
+  from: Date;
+  cost: number;
+}
+
+/**
+ * The cost of the period hour by hour for a day or week, and day by day for a month. A job's cost is spread evenly over
+ * the time it ran. What it ran past the end of the period counts in the last bar, so the bars add up to the total.
+ */
+export function series(jobs: CostJob[], unit: Unit, date: Date, prices: Prices): Bar[] {
+  const end = shift(unit, date, 1);
+  const bars: Bar[] = [];
+  for (let from = startOf(unit, date); from < end;) {
+    bars.push({ from, cost: 0 });
+    // Hours are counted in real time, so a day on which the clocks change has 23 or 25 of them.
+    from = unit === "month" ? shift("day", from, 1) : new Date(from.getTime() + 3_600_000);
+  }
+  for (const job of within(jobs, unit, date)) {
+    const its = cost(job, prices);
+    if (its === null) continue;
+    bars.forEach((bar, i) => {
+      const a = bar.from.getTime() / 1000;
+      const b = bars[i + 1] ? bars[i + 1]!.from.getTime() / 1000 : Infinity;
+      const ran = lasted(job);
+      const share = ran
+        ? Math.max(0, Math.min(b, job.started + ran) - Math.max(a, job.started)) / ran
+        : Number(job.started >= a && job.started < b);
+      bar.cost += its * share;
+    });
+  }
+  return bars;
+}
+
 /** The weeks of a calendar page of the month of `date`, each Monday to Sunday. */
 export function calendar(date: Date): { monday: Date; days: Date[] }[] {
   const next = shift("month", date, 1);

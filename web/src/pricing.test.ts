@@ -6,6 +6,7 @@ import {
   cost,
   hosted,
   perCpuSecond,
+  series,
   shift,
   startOf,
   total,
@@ -80,6 +81,31 @@ describe("periods", () => {
     expect(within([late], "day", new Date(2026, 11, 31))).toHaveLength(1);
     expect(within([late], "month", new Date(2027, 0, 1))).toHaveLength(0);
     expect(within([late], "week", new Date(2027, 0, 1))).toHaveLength(1);
+  });
+
+  test("a job's cost is spread over the hours it ran, and the bars add up to the total", () => {
+    const long = job({
+      cpu_seconds: 3600,
+      started: at(2026, 12, 29, 10),
+      ended: at(2026, 12, 29, 13),
+    });
+    const late = job({
+      cpu_seconds: 3600,
+      started: at(2026, 12, 29, 23),
+      ended: at(2026, 12, 30, 2),
+    });
+    const bars = series([long, late, job({})], "day", new Date(2026, 11, 29), github);
+    const each = cost(long, github)! / 3;
+    expect(bars).toHaveLength(24);
+    expect(
+      [9, 10, 11, 12, 13].map((h) => Math.round((bars[h]!.cost / each) * 1000) / 1000),
+    ).toEqual([0, 1, 1, 1, 0]);
+    expect(bars[23]!.cost).toBeCloseTo(cost(late, github)!, 10);
+    expect(series([long], "week", new Date(2026, 11, 29), github)).toHaveLength(168);
+    expect(series([long], "month", new Date(2026, 11, 29), github)[28]!.cost).toBeCloseTo(
+      each * 3,
+      10,
+    );
   });
 
   test("the calendar of a month is whole weeks", () => {
