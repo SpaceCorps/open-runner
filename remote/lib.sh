@@ -79,6 +79,26 @@ remember() { # job folder
     )
 }
 
+# Why the command of job folder $1 failed, as far as its log says: tests, build, command (not found) or nothing. Kept in
+# the folder, so that a log is read once.
+why() {
+    if [ ! -f "$1/why" ]; then
+        w=
+        case $(cat "$1/exit" 2>/dev/null) in
+            126 | 127) w=command ;;
+            *)
+                end=$(tail -n 400 "$1/log" 2>/dev/null)
+                if printf '%s\n' "$end" | grep -qE 'test result: FAILED|^FAILS |^FAILED |(^| )[1-9][0-9]* (tests? )?failed'; then
+                    w=tests
+                elif printf '%s\n' "$end" | grep -qE '^error(\[E[0-9]+\])?:|could not compile|build failed'; then
+                    w=build
+                fi ;;
+        esac
+        echo "$w" > "$1/why"
+    fi
+    cat "$1/why"
+}
+
 # Deletes a folder. A job that was cut off may have left files of the container's root in it: Docker deletes those.
 wipe() {
     remember "$1"

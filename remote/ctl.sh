@@ -36,9 +36,12 @@ list() {
             . "$d/meta"
             # A job on a repository of the box is that repository's.
             [ -z "$COMMIT" ] || REPOSITORY=$(url_of "$PROJECT")
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(state "$d")" "$(cat "$d/exit" 2>/dev/null)" \
+            now=$(state "$d")
+            because=
+            [ "$now" != failed ] || because=$(why "$d")
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$now" "$(cat "$d/exit" 2>/dev/null)" \
                 "$(cat "$d/started" 2>/dev/null)" "$(cat "$d/ended" 2>/dev/null)" "$CPU" "$MEM_MB" "$DISK_MB" "$TIMEOUT" "$PRIORITY" \
-                "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$FOLDER" "$REPOSITORY" "$TITLE"
+                "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$FOLDER" "$REPOSITORY" "$because" "$TITLE"
         )
     done
 }

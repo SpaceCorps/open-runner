@@ -10,6 +10,7 @@ export interface Row {
   github: boolean;
   source: string;
   state: string;
+  why?: string;
   worker: string;
   /** "Repository / folder": what the job belongs to. */
   place: string;
@@ -43,6 +44,7 @@ export function allJobs({ jobs, runners }: Overview, queued: ActionJob[] = []): 
     github: false,
     source: j.source,
     state: j.state,
+    why: j.why,
     worker: j.worker ?? (j.requested_worker === "any" ? "—" : j.requested_worker),
     // A job from before this was kept has only its project's name.
     place: repoName(j.repository) || lastPart(j.folder) || j.project,

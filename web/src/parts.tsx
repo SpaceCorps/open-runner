@@ -24,11 +24,11 @@ import {
 } from "@spacecorps/components/ui";
 import { LoaderCircle } from "lucide-react";
 
-import { words } from "./format.ts";
+import { DIED, stateName } from "./format.ts";
 
 export const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function State({ state, exit }: { state: string; exit?: number | null }) {
+export function State({ state, why, exit }: { state: string; why?: string; exit?: number | null }) {
   const variant =
     state === "done"
       ? "success"
@@ -36,12 +36,12 @@ export function State({ state, exit }: { state: string; exit?: number | null }) 
         ? "info"
         : ["queued", "starting", "deleting"].includes(state)
           ? "secondary"
-          : ["cancelled", "lost"].includes(state)
+          : state === "cancelled" || DIED.includes(state)
             ? "warning"
             : "destructive";
   return (
     <Badge variant={variant}>
-      {words(state)}
+      {stateName(state, why)}
       {state === "failed" && exit ? ` (exit code ${exit})` : null}
     </Badge>
   );

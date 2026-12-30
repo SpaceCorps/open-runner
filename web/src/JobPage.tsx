@@ -105,7 +105,7 @@ export function JobPage(props: { id: string; overview: Overview; refresh: () => 
           <h2 className="max-h-24 overflow-y-auto font-mono text-sm font-medium [overflow-wrap:anywhere] whitespace-pre-wrap">
             {job.command}
           </h2>
-          <State state={job.state} exit={job.exit} />
+          <State state={job.state} why={job.why} exit={job.exit} />
         </div>
         {isActive(job.state) ? (
           <Button size="sm" variant="destructive" onClick={() => void stop()}>

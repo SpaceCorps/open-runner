@@ -20,7 +20,7 @@ import { LoaderCircle, Trash2 } from "lucide-react";
 
 import { api, type Overview } from "./api.ts";
 import { Notices } from "./Notices.tsx";
-import { ago, gb, isActive, took, words } from "./format.ts";
+import { ago, gb, isActive, took, stateName } from "./format.ts";
 import type { Row } from "./rows.ts";
 import { isCleared, type Cleaning } from "./useCleaning.ts";
 import { Confirm, FormDialog, Meter, Place, Source, State } from "./parts.tsx";
@@ -64,10 +64,10 @@ function columns(now: number, pool: boolean): DataTableColumn<Row>[] {
       name: "state",
       header: "State",
       nowrap: true,
-      width: "7rem",
+      width: "10rem",
       filter: "select",
-      accessor: (j) => words(j.state),
-      cell: (_, j) => <State state={j.state} />,
+      accessor: (j) => stateName(j.state, j.why),
+      cell: (_, j) => <State state={j.state} why={j.why} />,
     },
     ...(pool
       ? [
