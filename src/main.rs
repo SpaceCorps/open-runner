@@ -7,6 +7,7 @@ mod config;
 mod history;
 mod jobs;
 mod login;
+mod metrics;
 mod origin;
 mod prices;
 mod remote;
@@ -92,6 +93,11 @@ enum Command {
         #[command(subcommand)]
         command: Option<CacheCommand>,
     },
+    /// Send what ended jobs used to the Observability module of an obop instance, from the computer that runs "web"
+    Metrics {
+        #[command(subcommand)]
+        command: Option<MetricsCommand>,
+    },
     /// Show or set the memory all jobs together may use, for example 24G
     Budget { memory: Option<String> },
     /// Check that the box is ready
@@ -104,6 +110,14 @@ enum Command {
     },
     /// Set the username and password of the web page (for the page served from this computer)
     SetLogin { username: String },
+}
+
+#[derive(Subcommand)]
+enum MetricsCommand {
+    /// Send to this source's collection address; its write key is asked for
+    Use { url: String },
+    /// Send nothing
+    Off,
 }
 
 #[derive(Subcommand)]
@@ -263,6 +277,15 @@ fn real_main() -> Result<u8> {
         show_actions(json)?;
         return Ok(0);
     }
+    // Metrics are set on the computer that runs the web page.
+    if let Command::Metrics { command } = &cli.command {
+        match command {
+            Some(MetricsCommand::Use { url }) => metrics::connect(url)?,
+            Some(MetricsCommand::Off) => metrics::off()?,
+            None => metrics::show()?,
+        }
+        return Ok(0);
+    }
     // A cache runs on the computer the command is typed on.
     match &cli.command {
         Command::Cache {
@@ -350,7 +373,9 @@ fn real_main() -> Result<u8> {
             println!("The box is ready.");
         }
         Command::Web { listen } => web::serve(host, listen)?,
-        Command::SetLogin { .. } | Command::Actions { .. } => unreachable!("handled before the box is needed"),
+        Command::SetLogin { .. } | Command::Actions { .. } | Command::Metrics { .. } => {
+            unreachable!("handled before the box is needed")
+        }
     }
     Ok(0)
 }

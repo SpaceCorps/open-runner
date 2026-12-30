@@ -76,8 +76,14 @@ pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
     std::thread::scope(|s| {
         s.spawn(|| {
             loop {
-                if let Err(e) = app.history() {
-                    eprintln!("can't bring the history up to date: {e:#}");
+                match app.history() {
+                    Ok(records) => {
+                        let sent = Prices::load(&app.prices).and_then(|p| crate::metrics::send(&records, p));
+                        if let Err(e) = sent {
+                            eprintln!("can't send the metrics: {e:#}");
+                        }
+                    }
+                    Err(e) => eprintln!("can't bring the history up to date: {e:#}"),
                 }
                 std::thread::sleep(COLLECT);
             }

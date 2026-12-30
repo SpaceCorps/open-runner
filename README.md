@@ -183,6 +183,20 @@ A cache folder is kept between the jobs of its project, with two exceptions, as 
 cache named `target`) is deleted once no job of the project runs, so the next job compiles anew. Crate downloads are
 deleted too while the shared package cache below is in use. `--env OPEN_RUNNER_KEEP_BUILD=1` keeps both.
 
+## Metrics to obop
+
+`open-runner web` can send what ended jobs used to the Observability module of an obop instance: for each job the
+counters `jobs`, `cpu_seconds` and `cost_usd`, tagged `org` with the repository's owner. Make a source there, issue its
+write key, and on the computer that runs the web page:
+
+```sh
+open-runner metrics use https://HOST/hooks/observe/SOURCE_ID    # asks for the key
+open-runner metrics                                             # where they go
+open-runner metrics off
+```
+
+Only jobs that end afterwards are sent. In obop, group a tile by `day` and filter by `org`.
+
 ## Shared package cache
 
 Every project downloads its own copy of the same packages. A package cache keeps one for all of them: a small read-only
