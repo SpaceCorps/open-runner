@@ -180,8 +180,14 @@ impl App {
             }
             (Method::Get, ["api", "tasks", machine]) => {
                 ensure!(jobs::project_name(machine) == *machine, "'{machine}' is not a machine");
-                Ok(Response::from_data(self.host.ctl_bytes(&["tasks", machine])?)
+                let mut args = vec!["tasks", machine];
+                if query.get("ports").is_some_and(|p| p == "1") {
+                    args.push("ports");
+                }
+                // The machine compresses it, as a reading of a busy one is large.
+                Ok(Response::from_data(self.host.ctl_bytes(&args)?)
                     .with_header(header("Content-Type", "application/json"))
+                    .with_header(header("Content-Encoding", "gzip"))
                     .with_header(header("Cache-Control", "no-store"))
                     .boxed())
             }
@@ -415,6 +421,14 @@ struct NewJob {
     options: Options,
 }
 
+/// The components set styles on elements, so those are allowed; scripts come from our own files only.
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; \
+                   img-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// For the frame of the Task Manager only: it may compile WebAssembly, and our own page may show it.
+const TASK_MANAGER_CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+                                connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; \
+                                frame-ancestors 'self'";
+
 fn page(path: &str) -> ResponseBox {
     let name = if path == "/" {
         "index.html"
@@ -424,7 +438,10 @@ fn page(path: &str) -> ResponseBox {
     let Some(file) = PAGE.get_file(name) else {
         return message(404, "there is nothing here");
     };
+    // WebAssembly is kept compressed, and the browser unpacks it.
+    let packed = name.ends_with(".wasm.gz");
     let kind = match name.rsplit('.').next() {
+        _ if packed => "application/wasm",
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript",
         Some("css") => "text/css",
@@ -432,21 +449,26 @@ fn page(path: &str) -> ResponseBox {
         Some("woff2") => "font/woff2",
         _ => "application/octet-stream",
     };
-    // The components set styles on elements, so those are allowed; scripts come from our own files only.
-    let csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; \
-               img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    let csp = if name == "taskmanager/index.html" {
+        TASK_MANAGER_CSP
+    } else {
+        CSP
+    };
     // The build puts a hash of the contents in the names under assets/.
     let cache = if name.starts_with("assets/") {
         "max-age=31536000, immutable"
     } else {
         "no-cache"
     };
-    Response::from_data(file.contents())
+    let mut response = Response::from_data(file.contents())
         .with_header(header("Content-Type", kind))
         .with_header(header("Content-Security-Policy", csp))
         .with_header(header("X-Content-Type-Options", "nosniff"))
-        .with_header(header("Cache-Control", cache))
-        .boxed()
+        .with_header(header("Cache-Control", cache));
+    if packed {
+        response.add_header(header("Content-Encoding", "gzip"));
+    }
+    response.boxed()
 }
 
 fn save(folder: &Path, path: &str, mut from: impl Read) -> Result<()> {

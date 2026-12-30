@@ -33,6 +33,17 @@ jobs:
       - run: pnpm build
       - name: Check that the embedded dashboard is current
         run: test -z "$(git status --porcelain dist)"
+  # The Task Manager's app is committed, so check that it is what the pinned commit of RustTaskManager builds.
+  taskmanager:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh scripts/taskmanager.sh
+      - name: Check that the committed app is current
+        run: git status --porcelain web/public && test -z "$(git status --porcelain web/public)"
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -154,34 +154,35 @@ collect_history() {
     find "$root/history" -maxdepth 1 -type f ! -name '.*' -exec cat {} + | tr '\r' ' '
 }
 
-# What RustTaskManager's command line tool says about one machine, as one JSON object. Read only. The machine needs "rtm"
-# (see README). The three readings run side by side, as each takes half a second.
+# One reading of a machine by RustTaskManager's command line tool, for the Task Manager page, compressed. Read only. The
+# machine needs "rtm" (see README). The page works out the rates from two readings, so nothing here waits.
 tasks_probe='
     rtm=$(command -v rtm) || rtm=$HOME/.cargo/bin/rtm
-    [ -x "$rtm" ] || { printf "{\"missing\":true,\"host\":\"%s\"}\n" "$(uname -n)"; exit 0; }
+    [ -x "$rtm" ] || { printf "{\"missing\":true,\"host\":\"%s\"}\n" "$(uname -n)" | gzip -n; exit 0; }
     d=$(mktemp -d) || exit 1
     trap "rm -rf \"$d\"" EXIT
-    "$rtm" status --json >"$d/status" & a=$!
-    "$rtm" list --json >"$d/processes" & b=$!
-    "$rtm" ports --json >"$d/ports" & c=$!
-    wait $a && wait $b && wait $c || exit 1
-    printf "{\"host\":\"%s\",\"status\":" "$(uname -n)"
-    cat "$d/status"
-    printf ",\"processes\":"
-    cat "$d/processes"
-    printf ",\"ports\":"
-    cat "$d/ports"
-    echo "}"
+    if "$rtm" reading $flag >"$d/out" 2>"$d/err"; then
+        gzip -1 -n -c "$d/out"
+    elif grep -q "unrecognized subcommand" "$d/err"; then
+        printf "{\"outdated\":true,\"host\":\"%s\"}\n" "$(uname -n)" | gzip -n
+    else
+        cat "$d/err" >&2
+        exit 1
+    fi
 '
 
-tasks() { # machine: "local" or a registered worker
+tasks() { # machine: "local" or a registered worker; "ports" to list the open ports too
+    probe="flag=
+$tasks_probe"
+    [ "${2:-}" != ports ] || probe="flag=--ports
+$tasks_probe"
     if [ "$1" = local ]; then
-        sh -c "$tasks_probe" </dev/null
+        sh -c "$probe" </dev/null
         return
     fi
     [ -f "$root/workers/$1" ] || { echo "open-runner: there is no machine '$1'" >&2; exit 3; }
     read -r address _ < "$root/workers/$1"
-    worker_ssh "$address" "$tasks_probe" </dev/null || { echo "open-runner: could not read the processes of $1" >&2; exit 5; }
+    worker_ssh "$address" "$probe" </dev/null || { echo "open-runner: could not read the processes of $1" >&2; exit 5; }
 }
 
 cmd=$1
@@ -213,7 +214,7 @@ case $cmd in
         fi ;;
     runners) runners -7days ;;
     history) collect_history ;;
-    tasks) tasks "$1" ;;
+    tasks) tasks "$@" ;;
     status)
         find_job "$1"
         printf '%s\t%s\t%s\n' "$found" "$(state "$dir")" "$(cat "$dir/exit" 2>/dev/null || echo -)" ;;
