@@ -1,0 +1,9 @@
+[package]
+name = "package-cache-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+package-cache = { path = "../../crates/package-cache" }
+tempfile = "3"

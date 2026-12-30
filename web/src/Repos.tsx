@@ -13,6 +13,7 @@ import { FolderGit2, Play, Plus } from "lucide-react";
 
 import { api, type Box, type DockerUse, type Repo } from "./api.ts";
 import { gb } from "./format.ts";
+import { PackageCacheCard } from "./PackageCacheCard.tsx";
 import { Confirm, FormDialog, Loading, text } from "./parts.tsx";
 
 type Open = { what: "add" | "docker" } | { what: "limit" | "clean" | "remove"; repo: Repo };
@@ -151,6 +152,8 @@ export function Repos({ box, startJob }: { box: Box; startJob: (repo: string) =>
           </Card>
         ))}
       </section>
+
+      <PackageCacheCard />
 
       {docker.length ? (
         <section aria-labelledby="docker" className="flex flex-col gap-3">

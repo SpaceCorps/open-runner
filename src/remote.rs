@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 pub const SUPERVISE: &str = concat!(
     "#!/bin/sh\nset -u\nroot=$(cd \"$1/../..\" && pwd)\n",
     include_str!("../remote/lib.sh"),
+    include_str!("../remote/cache.sh"),
     include_str!("../remote/pool.sh"),
     include_str!("../remote/dispatch.sh"),
     include_str!("../remote/supervise.sh"),
@@ -16,6 +17,7 @@ pub const SUPERVISE: &str = concat!(
 const CTL: &str = concat!(
     "set -u\nroot=$HOME/.open-runner\n",
     include_str!("../remote/lib.sh"),
+    include_str!("../remote/cache.sh"),
     include_str!("../remote/pool.sh"),
     include_str!("../remote/dispatch.sh"),
     include_str!("../remote/ctl.sh"),
@@ -24,6 +26,7 @@ const CTL: &str = concat!(
 pub const WORKER_CTL: &str = concat!(
     "set -u\nroot=$HOME/.open-runner-worker\n",
     include_str!("../remote/lib.sh"),
+    include_str!("../remote/cache.sh"),
     include_str!("../remote/pool.sh"),
     include_str!("../remote/ctl.sh"),
 );

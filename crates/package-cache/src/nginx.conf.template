@@ -1,0 +1,96 @@
+# Written by "open-runner cache start". A pull-through cache of crates.io and the npm registry: nginx gets what it
+# does not have yet from the registry, keeps it, and answers from what it kept. It takes GET and HEAD only, so nobody
+# who can reach it can put anything into it, and nothing a client sends but the path reaches a registry.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=300s ipv6=off;
+proxy_cache_path /cache/store levels=1:2 keys_zone=packages:50m max_size=@MAX_MB@m inactive=365d use_temp_path=off;
+
+upstream crates_index { zone crates_index 64k; server index.crates.io:443 resolve; keepalive 32; }
+upstream crates_files { zone crates_files 64k; server static.crates.io:443 resolve; keepalive 32; }
+upstream npm { zone npm 64k; server registry.npmjs.org:443 resolve; keepalive 32; }
+
+# The path as it was asked for, after the first part, without a query. It is both what is asked and what it is kept as.
+map $request_uri $asked { default /; "~^/[a-z-]+(?<rest>/[^?]*)" $rest; }
+# npm has two forms of a package's description. No other Accept header reaches it.
+map $http_accept $npm_form { default "application/json"; "~application/vnd\.npm\.install-v1\+json" "application/vnd.npm.install-v1+json"; }
+
+log_format cache '$remote_addr "$request_method $request_uri" $status $body_bytes_sent $upstream_cache_status';
+
+server {
+    listen 8080;
+    server_tokens off;
+    access_log /var/log/nginx/access.log cache;
+    client_max_body_size 1k;
+    if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+
+    proxy_cache packages;
+    proxy_cache_lock on;
+    proxy_cache_lock_timeout 60s;
+    proxy_cache_lock_age 60s;
+    proxy_cache_revalidate on;
+    proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504 http_429;
+    proxy_ignore_headers Cache-Control Expires Set-Cookie Vary X-Accel-Expires;
+    proxy_hide_header Set-Cookie;
+    proxy_pass_request_headers off;
+    proxy_pass_request_body off;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $up_host;
+    proxy_set_header Accept $up_accept;
+    proxy_set_header Accept-Encoding "";
+    proxy_set_header User-Agent "open-runner-cache (https://github.com/SpaceCorps/open-runner)";
+    proxy_ssl_server_name on;
+    proxy_ssl_name $up_host;
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 4;
+    proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+    proxy_hide_header X-Cache;
+    add_header X-Package-Cache $upstream_cache_status;
+    gzip on;
+    gzip_proxied any;
+    gzip_types text/plain application/json application/vnd.npm.install-v1+json;
+
+    location = /health { access_log off; default_type text/plain; return 200 "open-runner package cache\n"; }
+
+    # Cargo's sparse index. Its config.json says where the .crate files are: here.
+    location = /crates/config.json {
+        default_type application/json;
+        return 200 '{"dl":"$scheme://$http_host/crates-dl","api":"https://crates.io"}';
+    }
+    location /crates/ {
+        set $up_host index.crates.io;
+        set $up_accept "";
+        proxy_cache_key index$asked;
+        proxy_cache_valid 200 5m;
+        proxy_cache_valid 404 451 1m;
+        proxy_pass https://crates_index$asked;
+    }
+    # A published version never changes.
+    location /crates-dl/ {
+        set $up_host static.crates.io;
+        set $up_accept "";
+        proxy_cache_key crate$asked;
+        proxy_cache_valid 200 365d;
+        proxy_pass https://crates_files/crates$asked;
+    }
+    location ~ ^/npm/.+\.tgz$ {
+        set $up_host registry.npmjs.org;
+        set $up_accept "";
+        proxy_cache_key tarball$asked;
+        proxy_cache_valid 200 365d;
+        proxy_pass https://npm$asked;
+    }
+    # A package's description names its tarballs: they are to come from here too. The lock files of pnpm don't hold
+    # those addresses, so they don't change.
+    location /npm/ {
+        set $up_host registry.npmjs.org;
+        set $up_accept $npm_form;
+        proxy_cache_key npm:$npm_form$asked;
+        proxy_cache_valid 200 5m;
+        proxy_cache_valid 404 1m;
+        sub_filter '"https://registry.npmjs.org/' '"$scheme://$http_host/npm/';
+        sub_filter_once off;
+        sub_filter_types application/json application/vnd.npm.install-v1+json;
+        proxy_pass https://npm$asked;
+    }
+    location / { return 404; }
+}

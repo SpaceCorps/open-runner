@@ -1,0 +1,10 @@
+[package]
+name = "package-cache"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Open Runner's shared package cache: a read-only pull-through cache of crates.io and the npm registry."
+
+[dependencies]
+anyhow = "1"

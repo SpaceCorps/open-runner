@@ -104,7 +104,7 @@ dispatch() {
     address=$(cat address)
     remote='cd -P "$HOME/.open-runner-worker/jobs/'"$ID"'" || exit 1; '
     echo "$limit" > limit
-    tar -cf - meta run.sh env outs caches supervise.sh ctl.sh limit work |
+    tar -cf - meta run.sh env outs caches supervise.sh ctl.sh limit cache_url work |
         worker_ssh "$address" 'umask 077; base="$HOME/.open-runner-worker"; mkdir -p "$base/jobs" "$base/projects" &&
             mkdir "$base/jobs/'"$ID"'" && cd "$base/jobs/'"$ID"'" && tar -xf - && touch ready' 2>> log ||
         { note "worker upload failed"; finish failed 125; }

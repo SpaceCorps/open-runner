@@ -177,6 +177,39 @@ A folder you send has a limit too, under the folder's name: 100 GB until you cha
 The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An
 address with a token in it is refused. Submodules are fetched, Git LFS files are not.
 
+## Shared package cache
+
+Every project downloads its own copy of the same packages. A package cache keeps one for all of them: a small read-only
+server (nginx in Docker) that gets crates and npm packages from crates.io and the npm registry the first time someone
+asks, and answers from what it kept after that. It can run on the box, on a worker or on any other computer with Docker.
+
+```sh
+open-runner cache start --dir /srv/packages --size 50G --listen 192.168.1.10:7879   # on the computer that keeps them
+open-runner cache use http://192.168.1.10:7879       # from any client: the box's jobs use it
+open-runner cache                                    # which one, and whether it answers from the box
+open-runner cache off                                # none
+open-runner cache stop                               # on the computer that keeps them; the packages stay
+```
+
+The address is also on the web page, under **Repositories**. `cache start` acts on the computer it is typed on, needs
+Docker there and restarts with it. It listens on every address unless `--listen` names one, speaks plain HTTP and asks for
+no login, so keep it inside a private network and let the computer's firewall admit its port only from there.
+
+- A job asks the cache's `/health` as it starts. If it doesn't answer, the job uses the public registries as before. A
+  cache that goes away while a job downloads fails that download.
+- Lock files don't change. cargo gets a source replacement in `/.cargo/config.toml`, which a project's own settings win
+  over, and keeps checking the checksums in `Cargo.lock`. pnpm gets `pnpm_config_registry` (and `npm_config_registry`
+  when `pnpm-lock.yaml` is the only lock file, for pnpm 10 and older). npm and Yarn projects are left as they are.
+- Jobs can't put anything into the cache: it takes `GET` and `HEAD` only, passes nothing of a request but its path to the
+  registry, and jobs don't have its folder.
+- cargo keeps packages from another source in another folder, so the first build after the cache is switched on (or off)
+  compiles the dependencies again.
+- `--env OPEN_RUNNER_NO_CACHE=1` leaves one job out. Use it for `cargo publish`.
+- Jobs sent by an older open-runner don't use the cache: update the computers that send them.
+
+For self-hosted GitHub runners on the box, add [scripts/github-runner-cache.sh](scripts/github-runner-cache.sh) to their
+job-started hook; it says how.
+
 ## The web page
 
 ```sh

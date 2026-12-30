@@ -366,6 +366,15 @@ case $cmd in
             *) echo "$1" > "$root/budget_mb"; rm -f "$root/budget_auto" ;;
         esac
         budget_mb ;;
+    cache) # "set URL" or "set" alone to use none; then, and alone, the address and whether it answers from here
+        if [ "${1:-}" = set ]; then
+            if [ -n "${2:-}" ]; then echo "$2" > "$root/package_cache"; else rm -f "$root/package_cache"; fi
+            share_cache_url
+        fi
+        url=$(cache_url "$root/package_cache")
+        up=0
+        [ -z "$url" ] || ! answers "$url" || up=1
+        printf '%s\t%s\n' "$url" "$up" ;;
     check)
         ok=0
         for t in docker flock setsid tar tail awk du; do command -v $t >/dev/null || { echo "missing: $t"; ok=1; }; done
