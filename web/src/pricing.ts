@@ -11,7 +11,7 @@ export interface CostJob {
   started: number;
   ended: number;
   cpus: number | null;
-  /** Measured, or null when the cost has to be estimated. */
+  /** Measured, or null: such a job has no cost, as none is ever guessed. */
   cpu_seconds: number | null;
   peak_bytes: number | null;
   runner: string;
@@ -30,39 +30,38 @@ export const perCpuSecond = (prices: Prices) => prices.per_minute / prices.vcpus
 
 const lasted = (job: CostJob) => Math.max(0, job.ended - job.started);
 
-/**
- * The CPU time of a job. Without a measurement, it is taken to have kept busy as many CPUs as the runner of the price
- * has, or fewer if it could not use that many: then its estimate is what that runner costs for the same time.
- */
-export function cpuSeconds(job: CostJob, prices: Prices): number {
-  return job.cpu_seconds ?? lasted(job) * Math.min(job.cpus ?? prices.vcpus, prices.vcpus);
-}
-
 /** What a runner of this price would bill for the job: its time, rounded up to whole minutes. */
 export const hosted = (job: CostJob, prices: Prices) =>
   Math.ceil(lasted(job) / 60) * prices.per_minute;
 
 /**
  * The CPU time at its price, and at least the price of the job's minutes. So a job that mostly waits, and holds its place
- * on the machine, is never cheaper here than on a runner of the same minutes.
+ * on the machine, is never cheaper here than on a runner of the same minutes. Null without a measurement.
  */
-export const cost = (job: CostJob, prices: Prices) =>
-  Math.max(cpuSeconds(job, prices) * perCpuSecond(prices), hosted(job, prices));
+export const cost = (job: CostJob, prices: Prices): number | null =>
+  job.cpu_seconds === null
+    ? null
+    : Math.max(job.cpu_seconds * perCpuSecond(prices), hosted(job, prices));
 
 export interface Total {
   jobs: number;
-  estimated: number;
+  /** How many of them have no measurement, and so are in none of the sums. */
+  unmeasured: number;
   cpuSeconds: number;
   cost: number;
   hosted: number;
 }
 
 export function total(jobs: CostJob[], prices: Prices, github: Prices): Total {
-  const sum: Total = { jobs: jobs.length, estimated: 0, cpuSeconds: 0, cost: 0, hosted: 0 };
+  const sum: Total = { jobs: jobs.length, unmeasured: 0, cpuSeconds: 0, cost: 0, hosted: 0 };
   for (const job of jobs) {
-    if (job.cpu_seconds === null) sum.estimated += 1;
-    sum.cpuSeconds += cpuSeconds(job, prices);
-    sum.cost += cost(job, prices);
+    const its = cost(job, prices);
+    if (its === null) {
+      sum.unmeasured += 1;
+      continue;
+    }
+    sum.cpuSeconds += job.cpu_seconds ?? 0;
+    sum.cost += its;
     sum.hosted += hosted(job, github);
   }
   return sum;

@@ -21,7 +21,7 @@ import { LoaderCircle, Trash2 } from "lucide-react";
 import { api, type Overview } from "./api.ts";
 import { ago, gb, isActive, took, words } from "./format.ts";
 import type { Row } from "./rows.ts";
-import type { Cleaning } from "./useCleaning.ts";
+import { isCleared, type Cleaning } from "./useCleaning.ts";
 import { Confirm, FormDialog, Meter, Place, Source, State } from "./parts.tsx";
 
 /** The columns of the jobs table. The less important ones go into a row's details on a narrow screen. */
@@ -143,6 +143,7 @@ export function Jobs(props: {
 }) {
   const { overview, rows, trouble, refresh, cleaning } = props;
   const deleting = cleaning.deleting.size > 0;
+  const listed = rows.filter((r) => !isCleared(r, cleaning.cleared));
   const { box, jobs } = overview;
   const [open, setOpen] = useState<"budget" | "clean">();
   const close = () => setOpen(undefined);
@@ -238,7 +239,7 @@ export function Jobs(props: {
           <h2 id="jobs" className={typeScale.section}>
             Jobs
           </h2>
-          {deleting || jobs.some((j) => !isActive(j.state)) ? (
+          {deleting || listed.some((r) => !isActive(r.state)) ? (
             <Button
               size="sm"
               variant="destructive"
@@ -246,7 +247,7 @@ export function Jobs(props: {
               onClick={() => setOpen("clean")}
             >
               {deleting ? <LoaderCircle className="animate-spin" /> : <Trash2 />}
-              {deleting ? "Deleting…" : "Delete ended jobs"}
+              {deleting ? "Deleting…" : "Clear finished jobs"}
             </Button>
           ) : null}
         </div>
@@ -265,7 +266,7 @@ export function Jobs(props: {
           aria-label="Jobs"
           className="[--sc-data-table-truncate-width:28rem]"
           columns={columns(box.now, box.workers.length > 1)}
-          rows={rows.map((r) => (cleaning.deleting.has(r.key) ? { ...r, state: "deleting" } : r))}
+          rows={listed.map((r) => (cleaning.deleting.has(r.key) ? { ...r, state: "deleting" } : r))}
           getRowId={(j) => j.key}
           getRowLabel={(j) => j.name}
           onRowClick={openJob}
@@ -307,14 +308,14 @@ export function Jobs(props: {
       ) : null}
       {open === "clean" ? (
         <Confirm
-          title="Delete ended jobs?"
-          button="Delete them"
+          title="Clear finished jobs?"
+          button="Clear them"
           close={close}
           // Not waited for, so the dialog closes at once.
-          action={async () => cleaning.clean(jobs)}
+          action={async () => cleaning.clean(jobs, box.now)}
         >
-          Every job that has ended goes, with its log and results. Caches and GitHub Actions jobs
-          stay.
+          Open Runner's ended jobs are deleted, with their logs and results. Finished GitHub jobs
+          are hidden from this list; they stay on GitHub. Costs keep both, and caches stay.
         </Confirm>
       ) : null}
     </div>

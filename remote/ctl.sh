@@ -5,7 +5,11 @@ mkdir -p "$jobs" "$root/projects"
 
 # The state in words. A job whose supervisor is gone without a result was cut off, for example by a restart.
 state() {
-    s=$(cat "$1/state" 2>/dev/null || echo starting)
+    s=$(cat "$1/state" 2>/dev/null) || {
+        # A job that never got a state was cut off while it was sent. After an hour it counts as lost, so it can go.
+        s=starting
+        [ -z "$(find "$1" -maxdepth 0 -mmin +60 2>/dev/null)" ] || alive "$1" || s=lost
+    }
     case $s in queued | running) alive "$1" || s=lost ;; esac
     echo "$s"
 }

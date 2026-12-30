@@ -24,7 +24,6 @@ import {
   byOwner,
   calendar,
   cost,
-  cpuSeconds,
   perCpuSecond,
   PRICE_SOURCE,
   shift,
@@ -266,8 +265,11 @@ export function Costs() {
                     <TableCell>{o.owner === null ? "Total" : o.owner || NOBODY}</TableCell>
                     <TableCell className="tabular-nums">
                       {o.jobs}
-                      {o.estimated ? (
-                        <span className="text-muted-foreground"> ({o.estimated} estimated)</span>
+                      {o.unmeasured ? (
+                        <span className="text-muted-foreground">
+                          {" "}
+                          ({o.unmeasured} not measured)
+                        </span>
                       ) : null}
                     </TableCell>
                     <TableCell className="tabular-nums max-sm:hidden">
@@ -317,14 +319,17 @@ export function Costs() {
                       {span(j.ended - j.started)}
                     </TableCell>
                     <TableCell className="whitespace-nowrap tabular-nums">
-                      {cpuSeconds(j, prices).toFixed(j.cpu_seconds === null ? 0 : 1)}{" "}
-                      {j.cpu_seconds === null ? <Badge variant="outline">estimate</Badge> : null}
+                      {j.cpu_seconds === null ? (
+                        <Badge variant="outline">not measured</Badge>
+                      ) : (
+                        j.cpu_seconds.toFixed(1)
+                      )}
                     </TableCell>
                     <TableCell className="whitespace-nowrap tabular-nums max-md:hidden">
                       {j.peak_bytes === null ? "—" : gb(Math.round(j.peak_bytes / 2 ** 20))}
                     </TableCell>
                     <TableCell className="whitespace-nowrap tabular-nums">
-                      {usd(cost(j, prices))}
+                      {j.cpu_seconds === null ? "—" : usd(cost(j, prices) ?? 0)}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -340,10 +345,11 @@ export function Costs() {
       )}
 
       <p className={cn(typeScale.caption, "text-muted-foreground")}>
-        A job counts on the day it started, once it has ended. CPU time is measured from the job's
-        cgroup; containers that a GitHub job starts are not in it. An estimate takes the job to have
-        kept {prices.vcpus} CPUs busy (or its limit, if lower) for as long as it ran. The last
-        column is the same minutes on GitHub's standard runner, not allowing for its slower speed.
+        A job counts on the day it started, once it has ended. Only measured CPU time is charged,
+        from the job's cgroup, however many threads it used. A job without a measurement is left out
+        of the sums. Containers that a GitHub job starts itself, such as image builds, are not
+        measured. The last column is the same minutes on GitHub's standard runner, not allowing for
+        its slower speed.
       </p>
 
       {pricing ? (
