@@ -235,7 +235,7 @@ export function Jobs(props: {
             Jobs
           </h2>
           {jobs.some((j) => !isActive(j.state)) ? (
-            <Button size="sm" variant="outline" onClick={() => setOpen("clean")}>
+            <Button size="sm" variant="destructive" onClick={() => setOpen("clean")}>
               <Trash2 />
               Delete ended jobs
             </Button>

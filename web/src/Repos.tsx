@@ -110,14 +110,14 @@ export function Repos({ box, startJob }: { box: Box; startJob: (repo: string) =>
                 </Button>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="destructive"
                   onClick={() => setOpen({ what: "clean", repo: r })}
                 >
                   Clean up
                 </Button>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="destructive"
                   onClick={() => setOpen({ what: "remove", repo: r })}
                 >
                   Remove
@@ -161,7 +161,7 @@ export function Repos({ box, startJob }: { box: Box; startJob: (repo: string) =>
                 </div>
               ))}
             </dl>
-            <Button size="sm" variant="outline" onClick={() => setOpen({ what: "docker" })}>
+            <Button size="sm" variant="destructive" onClick={() => setOpen({ what: "docker" })}>
               Delete old ones
             </Button>
           </Card>
