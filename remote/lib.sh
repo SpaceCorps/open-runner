@@ -112,6 +112,21 @@ busy() {
     )
 }
 
+# Deletes what project $1's jobs built, once no job of it but $2 runs: build output is big, and each project held its own.
+# Crate downloads go too where the package cache has them. Other caches stay, and so does all of it for a job sent with
+# --env OPEN_RUNNER_KEEP_BUILD=1.
+drop_build() {
+    ! grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null || return 0
+    ! busy "$1" "$2" || return 0
+    for c in "$root/projects/$1/cache"/*; do
+        [ -d "$c" ] && [ ! -L "$c" ] || continue
+        case ${c##*/} in
+            target-* | *_target-*) wipe "$c" ;;
+            usr_local_cargo_registry-*) [ ! -s "$2/cache_url" ] || wipe "$c" ;;
+        esac
+    done
+}
+
 # Brings project $1 down to $2 MB as far as it can. What goes first is what is missed least: the folders of ended jobs,
 # then the caches (unless job $3 is not the only one running), then the logs and results of ended jobs. Says what it did.
 make_room() {
