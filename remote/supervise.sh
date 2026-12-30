@@ -11,8 +11,15 @@ container="open-runner-$ID"
 set_state() { printf '%s\n' "$1" > state.new && mv state.new state; }
 note() { printf 'open-runner: %s\n' "$1" >> log; }
 
+# The job's copy of the files goes as the job ends; the log, the exit state and the declared results (--out) stay.
+# "run --keep-work" leaves it, to "fetch" other files, until the 7 days or the disk limit take it.
+drop_work() {
+    grep -qx 'KEEP_WORK=1' meta || [ ! -d work ] || wipe "$job/work"
+}
+
 finish() { # state, exit code
     rm -f env
+    drop_work
     date +%s > ended
     printf '%s\n' "$2" > exit
     set_state "$1"
@@ -69,6 +76,8 @@ echo "$$ $boot" > pid
 
 # Finished jobs are kept for 7 days.
 find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do wipe "${f%/exit}"; done
+# The work folders of jobs that could not drop theirs (cut off, or sent by an older open-runner) go here.
+sweep_work
 
 if [ "${2:-}" = worker ]; then
     # The coordinator already reserved the resources and supplied a checkout.
@@ -198,7 +207,8 @@ fi
 # Results are copied out through Docker, because a cache folder is mounted over it and not part of ./work.
 while IFS= read -r out; do
     to=$(dirname "results/$out")
-    mkdir -p "$to" && docker cp -q "$container:/work/$out" "$to/" 2>/dev/null
+    # -L: a result that is a link must not stay one, as what it points to goes with the work folder.
+    mkdir -p "$to" && docker cp -q -L "$container:/work/$out" "$to/" 2>/dev/null
 done < outs
 docker rm -f "$container" >/dev/null 2>&1
 
@@ -208,5 +218,7 @@ if [ "$(id -u)" -ne 0 ]; then
     docker run --rm --network none --user 0 --entrypoint chown -v "$PWD/work:/work" -v "$project/cache:/cache" "$IMAGE" \
         -R "$(id -u):$(id -g)" /work /cache >/dev/null 2>&1 || note "could not take ownership of the files the job wrote"
 fi
+# Before making room, so that the caches don't go for the sake of files that go anyway.
+drop_work
 (flock 8; make_room "$PROJECT" "$limit" "$job" caches | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
 finish "$result" "$code"

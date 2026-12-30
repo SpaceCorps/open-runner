@@ -145,7 +145,7 @@ workers are unsupported.
   and cached for five seconds. Use `worker list --json` for scripts.
 - Repository checkout happens on the coordinator. Work goes to the chosen worker, and logs and
   declared results come back to the coordinator. Use `--out` for results you need to keep.
-  Fetching other paths needs the worker and its working copy to still be available.
+  Fetching other paths needs `--keep-work`, and the worker and its working copy to still be available.
 - Each worker keeps its own caches and job copies under `~/.open-runner-worker`. Repository limits
   apply separately on each machine, with the current limit sent at dispatch. Cleanup commands and
   repository disk reports cover the coordinator. Workers reclaim old jobs on subsequent runs.
@@ -337,8 +337,10 @@ Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 2 hour
 What git tracks, plus new files that `.gitignore` doesn't name. `.git` stays behind unless you add `--git`. A secret in a
 file that git doesn't ignore is sent.
 
-Variables given with `--env` are deleted from the box when the job ends. Ended jobs are deleted after 7 days, or with
-`open-runner clean`.
+Variables given with `--env` are deleted from the box when the job ends. So is the job's copy of the files: its log, exit
+state and the results that `--out` names stay. To `fetch` other files afterwards, start the job with `--keep-work`; that
+copy then goes with the job. Ended jobs are deleted after 7 days, or with `open-runner clean`. Work folders of jobs that
+were cut off, or were sent by an older open-runner, are deleted when a later job starts.
 
 A result inside a cache folder, such as `target/release/app`, comes back only when `--out` names it before the run.
 

@@ -57,7 +57,7 @@ submit -- 'echo ready; sleep 180'
 b=$id
 expect "$b" running mini
 if "$run" worker remove mini; then exit 1; fi
-submit --worker mini --os "$os" --out out -- 'cat input; cp input out; cp input "more files"'
+submit --worker mini --os "$os" --out out --keep-work -- 'cat input; cp input out; cp input "more files"'
 c=$id
 expect "$c" queued -
 "$run" cancel "$a"

@@ -196,6 +196,9 @@ struct RunArgs {
     /// Queue the job even when more jobs wait than max_queued in your settings allows
     #[arg(long)]
     queue: bool,
+    /// Keep the job's copy of the files after it ends, to "fetch" more than --out names
+    #[arg(long)]
+    keep_work: bool,
     /// Send .git as well
     #[arg(long, conflicts_with = "repo")]
     git: bool,
@@ -371,6 +374,7 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
         cache: args.cache,
         env: env.collect::<Result<_>>()?,
         git: args.git,
+        keep_work: args.keep_work,
         command: args.command,
     };
     let cwd = std::env::current_dir()?;

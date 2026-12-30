@@ -27,6 +27,8 @@ pub struct Options {
     pub cache: Vec<String>,
     pub env: Vec<String>,
     pub git: bool,
+    /// Keep the job's copy of the files after it ends.
+    pub keep_work: bool,
     pub command: Vec<String>,
 }
 
@@ -47,6 +49,7 @@ pub struct Spec {
     /// The text of Docker's --env-file.
     pub env: String,
     pub git: bool,
+    pub keep_work: bool,
     pub command: Vec<String>,
     /// Don't join a queue of more than this many jobs.
     pub max_queued: Option<u32>,
@@ -125,6 +128,7 @@ impl Spec {
             caches: caches.iter().map(|c| cache_path(c)).collect::<Result<_>>()?,
             env: env_file(config.env.iter().chain(&options.env))?,
             git: options.git,
+            keep_work: options.keep_work,
             command: options.command,
             max_queued: None,
         })
@@ -220,6 +224,10 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
         quote(&origin.repository),
         quote(&title),
     );
+
+    if spec.keep_work {
+        meta.push_str("KEEP_WORK=1\n");
+    }
 
     if let Some(max) = spec.max_queued {
         // Asked before anything is sent. The box decides again when the job is there, for those who ask at once.
