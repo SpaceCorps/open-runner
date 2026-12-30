@@ -351,13 +351,13 @@ image = "rust:1.98"
 cpu = 16
 mem = "12G"
 disk = "80G"
-timeout = "2h"
+timeout = "4h"
 priority = "normal"                                # low, normal or high
 cache = ["target", "/usr/local/cargo/registry"]    # see "Caches" below on what is kept
 out = ["dist"]
 ```
 
-Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 2 hours and `debian:stable-slim`.
+Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 4 hours and `debian:stable-slim`.
 
 ## How the limits work
 

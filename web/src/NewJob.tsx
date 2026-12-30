@@ -181,7 +181,7 @@ export function NewJob(props: {
               <Input placeholder="40G" verbatim />
             </Field>
             <Field label="Time limit" name="timeout">
-              <Input placeholder="2h" verbatim />
+              <Input placeholder="4h" verbatim />
             </Field>
             <Field label="Priority" name="priority">
               <Select>
