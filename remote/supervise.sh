@@ -251,5 +251,6 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 # Before making room, so that the caches don't go for the sake of files that go anyway.
 drop_work
+(flock 8; drop_build "$PROJECT" "$job") 8> "$project/lock"
 (flock 8; make_room "$PROJECT" "$limit" "$job" caches | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
 finish "$result" "$code"

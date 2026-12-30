@@ -177,6 +177,12 @@ A folder you send has a limit too, under the folder's name: 100 GB until you cha
 The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An
 address with a token in it is refused. Submodules are fetched, Git LFS files are not.
 
+## Caches
+
+A cache folder is kept between the jobs of its project, with two exceptions, as they fill a disk fast. Build output (a
+cache named `target`) is deleted once no job of the project runs, so the next job compiles anew. Crate downloads are
+deleted too while the shared package cache below is in use. `--env OPEN_RUNNER_KEEP_BUILD=1` keeps both.
+
 ## Shared package cache
 
 Every project downloads its own copy of the same packages. A package cache keeps one for all of them: a small read-only
@@ -333,7 +339,7 @@ mem = "12G"
 disk = "80G"
 timeout = "2h"
 priority = "normal"                                # low, normal or high
-cache = ["target", "/usr/local/cargo/registry"]    # kept between this project's jobs
+cache = ["target", "/usr/local/cargo/registry"]    # see "Caches" below on what is kept
 out = ["dist"]
 ```
 
