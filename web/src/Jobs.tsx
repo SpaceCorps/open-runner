@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Button,
+  Callout,
   Card,
   cn,
   DataTable,
@@ -15,11 +16,12 @@ import {
   typeScale,
   type DataTableColumn,
 } from "@spacecorps/components/ui";
-import { Trash2 } from "lucide-react";
+import { LoaderCircle, Trash2 } from "lucide-react";
 
 import { api, type Overview } from "./api.ts";
 import { ago, gb, isActive, took, words } from "./format.ts";
 import type { Row } from "./rows.ts";
+import type { Cleaning } from "./useCleaning.ts";
 import { Confirm, FormDialog, Meter, Place, Source, State } from "./parts.tsx";
 
 /** The columns of the jobs table. The less important ones go into a row's details on a narrow screen. */
@@ -137,8 +139,10 @@ export function Jobs(props: {
   /** Why the queued GitHub jobs can't all be shown, or "". */
   trouble: string;
   refresh: () => Promise<void>;
+  cleaning: Cleaning;
 }) {
-  const { overview, rows, trouble, refresh } = props;
+  const { overview, rows, trouble, refresh, cleaning } = props;
+  const deleting = cleaning.deleting.size > 0;
   const { box, jobs } = overview;
   const [open, setOpen] = useState<"budget" | "clean">();
   const close = () => setOpen(undefined);
@@ -234,13 +238,23 @@ export function Jobs(props: {
           <h2 id="jobs" className={typeScale.section}>
             Jobs
           </h2>
-          {jobs.some((j) => !isActive(j.state)) ? (
-            <Button size="sm" variant="destructive" onClick={() => setOpen("clean")}>
-              <Trash2 />
-              Delete ended jobs
+          {deleting || jobs.some((j) => !isActive(j.state)) ? (
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={deleting}
+              onClick={() => setOpen("clean")}
+            >
+              {deleting ? <LoaderCircle className="animate-spin" /> : <Trash2 />}
+              {deleting ? "Deleting…" : "Delete ended jobs"}
             </Button>
           ) : null}
         </div>
+        {cleaning.error ? (
+          <Callout variant="error" title="Could not delete the ended jobs">
+            {cleaning.error}
+          </Callout>
+        ) : null}
         {trouble ? (
           // One line: the reason for each repository is there on hover.
           <p className={cn(typeScale.caption, "truncate text-muted-foreground")} title={trouble}>
@@ -251,7 +265,7 @@ export function Jobs(props: {
           aria-label="Jobs"
           className="[--sc-data-table-truncate-width:28rem]"
           columns={columns(box.now, box.workers.length > 1)}
-          rows={rows}
+          rows={rows.map((r) => (cleaning.deleting.has(r.key) ? { ...r, state: "deleting" } : r))}
           getRowId={(j) => j.key}
           getRowLabel={(j) => j.name}
           onRowClick={openJob}
@@ -296,10 +310,8 @@ export function Jobs(props: {
           title="Delete ended jobs?"
           button="Delete them"
           close={close}
-          action={async () => {
-            await api.cleanJobs();
-            await refresh();
-          }}
+          // Not waited for, so the dialog closes at once.
+          action={async () => cleaning.clean(jobs)}
         >
           Every job that has ended goes, with its log and results. Caches and GitHub Actions jobs
           stay.

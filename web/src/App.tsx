@@ -23,6 +23,7 @@ import { NewJob } from "./NewJob.tsx";
 import { text } from "./parts.tsx";
 import { Repos } from "./Repos.tsx";
 import { TaskManager } from "./Tasks.tsx";
+import { useCleaning } from "./useCleaning.ts";
 
 function useHash(): string {
   const [hash, setHash] = useState(location.hash);
@@ -60,6 +61,8 @@ export function App() {
       }
     }
   }, []);
+
+  const cleaning = useCleaning(refresh);
 
   // The next look starts two seconds after the last one was answered, so that a slow box isn't asked twice at once.
   useEffect(() => {
@@ -218,7 +221,13 @@ export function App() {
         ) : page === "repos" ? (
           <Repos box={overview.box} startJob={setStarting} />
         ) : (
-          <Jobs overview={overview} rows={rows} trouble={githubTrouble} refresh={refresh} />
+          <Jobs
+            overview={overview}
+            rows={rows}
+            trouble={githubTrouble}
+            refresh={refresh}
+            cleaning={cleaning}
+          />
         )}
       </AppShell>
       {starting === undefined ? null : (

@@ -33,7 +33,7 @@ export function State({ state, exit }: { state: string; exit?: number | null }) 
       ? "success"
       : state === "running"
         ? "info"
-        : ["queued", "starting"].includes(state)
+        : ["queued", "starting", "deleting"].includes(state)
           ? "secondary"
           : ["cancelled", "lost"].includes(state)
             ? "warning"
