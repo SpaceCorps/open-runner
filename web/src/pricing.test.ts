@@ -4,7 +4,6 @@ import {
   byOwner,
   calendar,
   cost,
-  cpuSeconds,
   hosted,
   perCpuSecond,
   shift,
@@ -45,11 +44,9 @@ describe("prices", () => {
     expect(cost(job({ cpu_seconds: 1 }), ours)).toBeGreaterThan(hosted(job({}), github));
   });
 
-  test("a job without a measurement is as busy as the hosted runner, or as its own limit", () => {
-    expect(cpuSeconds(job({}), github)).toBe(180);
-    expect(cpuSeconds(job({ cpus: null }), github)).toBe(180);
-    expect(cpuSeconds(job({ cpus: 0.5 }), github)).toBe(45);
-    expect(cpuSeconds(job({ cpu_seconds: 0 }), github)).toBe(0);
+  test("a job without a measurement has no cost", () => {
+    expect(cost(job({}), github)).toBeNull();
+    expect(cost(job({ cpu_seconds: 0, ended: at(2026, 12, 29) }), github)).toBe(0);
   });
 
   test("the hosted runner bills whole minutes", () => {
@@ -57,9 +54,9 @@ describe("prices", () => {
     expect(hosted(job({ ended: at(2026, 12, 29) }), github)).toBe(0);
   });
 
-  test("totals say how much of them is estimated, per organization", () => {
+  test("totals leave out what was not measured, per organization", () => {
     const jobs = [job({ cpu_seconds: 100 }), job({ owner: "other", cpu_seconds: 900 }), job({})];
-    expect(total(jobs, github, github)).toMatchObject({ jobs: 3, estimated: 1, cpuSeconds: 1180 });
+    expect(total(jobs, github, github)).toMatchObject({ jobs: 3, unmeasured: 1, cpuSeconds: 1000 });
     expect(byOwner(jobs, github, github).map((o) => [o.owner, o.jobs])).toEqual([
       ["other", 1],
       ["org", 2],
