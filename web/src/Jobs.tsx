@@ -157,9 +157,9 @@ export function Jobs(props: {
       <Notices overview={overview} refresh={refresh} />
       <section aria-label="The machine" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Meter
-          name="CPU load"
-          value={`${box.load.toFixed(1)} of ${box.threads} threads`}
-          part={box.load / box.threads}
+          name="CPU in use"
+          value={`${(box.cpu_busy ?? box.load).toFixed(1)} of ${box.threads} threads`}
+          part={(box.cpu_busy ?? box.load) / box.threads}
         />
         <Meter
           name="Memory"

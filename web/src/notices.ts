@@ -23,6 +23,9 @@ const RECENT = 24 * 3600;
 /** Under this part of the disk free, the machine says so. */
 const LOW_DISK = 0.1;
 
+/** Percent of the time waiting for the disk from which the machine says so. */
+const BUSY_DISK = 50;
+
 function about(job: Job, autoBudget: boolean): Omit<Notice, "key" | "job"> | undefined {
   const project = job.project;
   switch (job.state) {
@@ -71,6 +74,15 @@ export function notices({ box, jobs }: Overview, dismissed: ReadonlySet<string>)
     if (its) found.set(same, { ...its, key: job.id, job: job.id });
   }
   const list = [...found.values()];
+  if ((box.disk_wait ?? 0) >= BUSY_DISK) {
+    list.unshift({
+      key: `io ${Math.floor(box.now / 3600)}`,
+      title: "Jobs are waiting for the disk",
+      advice: `Everything stood still for the disk ${box.disk_wait}% of the last seconds, usually from too many links at once. Jobs go on, but slowly; limit them with -j or CARGO_BUILD_JOBS.`,
+      job: "",
+      fixes: [],
+    });
+  }
   if (box.disk_free_mb < box.disk_mb * LOW_DISK) {
     list.unshift({
       // Comes back the next day, if it is still so.
