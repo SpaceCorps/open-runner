@@ -157,7 +157,7 @@ workers are unsupported.
 ## Repositories and their disk
 
 ```sh
-open-runner repo add https://github.com/owner/app --disk 60G     # 50G when you don't say
+open-runner repo add https://github.com/owner/app --disk 60G     # 100G when you don't say
 open-runner run --repo app -- cargo test                         # the newest commit of the main branch
 open-runner run --repo app --ref v1.2 -- cargo build             # a branch, tag or commit
 open-runner repo list                                            # what each one uses, and its limit
@@ -172,7 +172,7 @@ results of its jobs. When a job starts and more than 80 % is in use, Open Runner
 jobs go, then the caches, then the logs and results of ended jobs, oldest first. While a job runs only leftovers of other
 jobs go, and if it still doesn't fit, the job is stopped as `disk-full`.
 
-A folder you send has a limit too, under the folder's name: 50 GB until you change it with `repo set`.
+A folder you send has a limit too, under the folder's name: 100 GB until you change it with `repo set`.
 
 The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An
 address with a token in it is refused. Submodules are fetched, Git LFS files are not.

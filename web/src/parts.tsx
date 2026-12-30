@@ -22,6 +22,7 @@ import {
   Progress,
   typeScale,
 } from "@spacecorps/components/ui";
+import { LoaderCircle } from "lucide-react";
 
 import { words } from "./format.ts";
 
@@ -43,6 +44,16 @@ export function State({ state, exit }: { state: string; exit?: number | null }) 
       {words(state)}
       {state === "failed" && exit ? ` (exit code ${exit})` : null}
     </Badge>
+  );
+}
+
+/** Shown while the box is asked, so that a page that waits doesn't look empty. */
+export function Loading({ what }: { what: string }) {
+  return (
+    <div role="status" className="flex items-center justify-center gap-2 p-8 text-muted-foreground">
+      <LoaderCircle className="size-5 animate-spin" />
+      {what}
+    </div>
   );
 }
 

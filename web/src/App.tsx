@@ -20,7 +20,7 @@ import { JobPage } from "./JobPage.tsx";
 import { Jobs } from "./Jobs.tsx";
 import { Login } from "./Login.tsx";
 import { NewJob } from "./NewJob.tsx";
-import { text } from "./parts.tsx";
+import { Loading, text } from "./parts.tsx";
 import { Repos } from "./Repos.tsx";
 import { TaskManager } from "./Tasks.tsx";
 import { useCleaning } from "./useCleaning.ts";
@@ -214,7 +214,9 @@ export function App() {
       >
         {page === "costs" ? (
           <Costs />
-        ) : !overview || !rows ? null : machine ? (
+        ) : !overview || !rows ? (
+          <Loading what="Asking the box…" />
+        ) : machine ? (
           <TaskManager overview={overview} machine={machine[1] ?? "local"} />
         ) : id ? (
           <JobPage key={id} id={id} overview={overview} refresh={refresh} />

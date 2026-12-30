@@ -19,6 +19,7 @@ import {
 import { LoaderCircle, Trash2 } from "lucide-react";
 
 import { api, type Overview } from "./api.ts";
+import { Notices } from "./Notices.tsx";
 import { ago, gb, isActive, took, words } from "./format.ts";
 import type { Row } from "./rows.ts";
 import { isCleared, type Cleaning } from "./useCleaning.ts";
@@ -153,6 +154,7 @@ export function Jobs(props: {
 
   return (
     <div className="flex flex-col gap-6 p-4 md:p-6">
+      <Notices overview={overview} refresh={refresh} />
       <section aria-label="The machine" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Meter
           name="CPU load"

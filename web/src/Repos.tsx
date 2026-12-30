@@ -13,13 +13,16 @@ import { FolderGit2, Play, Plus } from "lucide-react";
 
 import { api, type Box, type DockerUse, type Repo } from "./api.ts";
 import { gb } from "./format.ts";
-import { Confirm, FormDialog, text } from "./parts.tsx";
+import { Confirm, FormDialog, Loading, text } from "./parts.tsx";
 
 type Open = { what: "add" | "docker" } | { what: "limit" | "clean" | "remove"; repo: Repo };
 
+/** What the box last said, shown at once when the page is opened again while it is measured anew. */
+let last: Awaited<ReturnType<typeof api.repos>> | undefined;
+
 export function Repos({ box, startJob }: { box: Box; startJob: (repo: string) => void }) {
-  const [repos, setRepos] = useState<Repo[]>();
-  const [docker, setDocker] = useState<DockerUse[]>([]);
+  const [repos, setRepos] = useState<Repo[] | undefined>(last?.repos);
+  const [docker, setDocker] = useState<DockerUse[]>(last?.docker ?? []);
   const [error, setError] = useState("");
   /** What the last clean-up said. */
   const [done, setDone] = useState("");
@@ -29,6 +32,7 @@ export function Repos({ box, startJob }: { box: Box; startJob: (repo: string) =>
   const refresh = useCallback(async () => {
     try {
       const found = await api.repos();
+      last = found;
       setRepos(found.repos);
       setDocker(found.docker);
       setError("");
@@ -67,6 +71,7 @@ export function Repos({ box, startJob }: { box: Box; startJob: (repo: string) =>
           </Button>
         </div>
         {error ? <Callout variant="error">{error}</Callout> : null}
+        {!repos && !error ? <Loading what="Measuring the repositories…" /> : null}
         {done ? (
           <Callout variant="success" onDismiss={() => setDone("")}>
             {done}
@@ -196,7 +201,7 @@ export function Repos({ box, startJob }: { box: Box; startJob: (repo: string) =>
             name="disk"
             hint={`With caches, jobs and all else builds leave behind. ${gb(box.disk_free_mb)} is free now.`}
           >
-            <Input required defaultValue="50G" verbatim />
+            <Input required defaultValue="100G" verbatim />
           </Field>
         </FormDialog>
       ) : null}
