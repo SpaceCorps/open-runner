@@ -103,8 +103,8 @@ why() {
 wipe() {
     remember "$1"
     rm -rf -- "$1" 2>/dev/null && return
-    image=$(docker images -q | head -n 1)
-    [ -z "$image" ] || docker run --rm --network none --user 0 --entrypoint rm -v "$(dirname "$1"):/wipe" "$image" -rf "/wipe/$(basename "$1")" >/dev/null 2>&1
+    image=$(timeout -k 2s 5s docker images -q | head -n 1)
+    [ -z "$image" ] || timeout -k 2s 15s docker run --rm --network none --user 0 --entrypoint rm -v "$(dirname "$1"):/wipe" "$image" -rf "/wipe/$(basename "$1")" >/dev/null 2>&1
     rm -rf -- "$1"
 }
 
@@ -114,10 +114,22 @@ sweep_work() (
     flock -n 6 || exit 0
     for d in "$root"/jobs/*/; do
         d=${d%/}
-        [ -d "$d/work" ] && [ ! -L "$d/work" ] && ended "$d" || continue
-        ! grep -qx 'KEEP_WORK=1' "$d/meta" 2>/dev/null || continue
+        ended "$d" || continue
+        if [ ! -f "$d/.cleanup-pending" ]; then
+            [ -d "$d/work" ] && [ ! -L "$d/work" ] || continue
+            ! grep -qx 'KEEP_WORK=1' "$d/meta" 2>/dev/null || continue
+        fi
         [ -z "$(find "$d" -maxdepth 0 -mmin -10 2>/dev/null)" ] || continue
-        [ "$(docker inspect -f '{{.State.Running}}' "open-runner-${d##*/}" 2>/dev/null)" != true ] || continue
+        # Docker outage/timeout is not proof the old container is stopped. Reclaim only
+        # confirmed stopped or absent containers; unknown state is left for a later sweep.
+        if state=$(timeout -k 2s 5s docker inspect -f '{{.State.Running}}' "open-runner-${d##*/}" 2>&1); then
+            [ "$state" = false ] || continue
+        else
+            case $state in *"No such object"* | *"No such container"*) ;; *) continue ;; esac
+        fi
+        rm -f "$d/.cleanup-pending"
+        [ -d "$d/work" ] && [ ! -L "$d/work" ] || continue
+        ! grep -qx 'KEEP_WORK=1' "$d/meta" 2>/dev/null || continue
         wipe "$d/work"
     done
 ) 6> "$root/sweep.lock"
@@ -126,7 +138,9 @@ sweep_work() (
 busy() {
     jobs_of "$1" | (
         while IFS= read -r d; do
-            [ "$d" != "$2" ] && [ "$(cat "$d/state" 2>/dev/null)" = running ] && alive "$d" && exit 0
+            [ "$d" != "$2" ] || continue
+            [ ! -f "$d/.cleanup-pending" ] || exit 0
+            [ "$(cat "$d/state" 2>/dev/null)" = running ] && alive "$d" && exit 0
         done
         exit 1
     )
@@ -171,7 +185,7 @@ make_room() {
         fi
         jobs_of "$1" > "$root/projects/$1/list"
         while IFS= read -r d; do
-            [ "$d" != "$3" ] && ended "$d" || continue
+            [ "$d" != "$3" ] && ended "$d" && [ ! -f "$d/.cleanup-pending" ] || continue
             if [ $what = work ]; then [ -d "$d/work" ] || continue; wipe "$d/work"; else wipe "$d"; fi
             now_mb=$(project_mb "$1")
             [ "$now_mb" -gt "$2" ] || break
