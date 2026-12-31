@@ -109,9 +109,11 @@ def publish(tag, run_id, folder):
     sums.write_text("".join(f"{digest(a)}  {a.name}\n" for a in assets), encoding="ascii", newline="\n")
     remote = output("gh", "api", f"repos/{REPO}/commits/{tag}", "--jq", ".sha")
     require(remote == sha, "The remote tag changed")
+    notes = Path("docs/releases") / f"{tag}.md"
+    highlights = notes.read_text(encoding="utf-8").strip() + "\n\n" if notes.is_file() else ""
     run("gh", "release", "create", tag, "-R", REPO, "--verify-tag", "--generate-notes",
         "--title", f"Open Runner {tag}", "--notes",
-        f"[Setup and first job](https://github.com/{REPO}/blob/{tag}/README.md#setting-up)\n\n"
+        highlights + f"[Setup and first job](https://github.com/{REPO}/blob/{tag}/README.md#setting-up)\n\n"
         "Windows includes timestamped Authenticode signing. The macOS executable is Developer ID signed "
         "and notarized. Linux archives have GitHub build provenance. Verify downloads against SHA256SUMS.",
         *assets, sums)
