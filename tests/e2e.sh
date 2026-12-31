@@ -149,6 +149,16 @@ ok "worktrees: one entry for both" "$("$run" list --json | jq -r --arg p $of '[.
 ok "worktrees: build output goes with its folder's last job" "$(builds)" 1
 until_state "$a" done; ok "and none is left" "$(builds)" 0
 ok "a toolchain folder is used again" "$(in_folder "$tmp/piece" "${small[@]}" "${shared[@]}" -- 'ls /usr/local/rustup' 2>/dev/null)" a
+# Any other cache inside the sent folder is that folder's own too, and unlike build output it stays.
+made=(--cache dist --cache target --out dist/app)
+a=$(in_folder "$repo" -d "${small[@]}" "${made[@]}" -- 'echo repo > dist/app; touch target/x; sleep 10' 2>/dev/null)
+until_state "$a" running; sleep 2
+b=$(in_folder "$tmp/piece" -d "${small[@]}" "${made[@]}" -- 'echo piece > dist/app' 2>/dev/null)
+until_state "$a" done; until_state "$b" done
+"$run" fetch "$a" dist/app 2>/dev/null; "$run" fetch "$b" dist/app 2>/dev/null
+ok "worktrees: each gets its own result back" "$(cat "open-runner-out/$a/dist/app") $(cat "open-runner-out/$b/dist/app")" "repo piece"
+left='echo "$(cat dist/app) $(ls target | wc -l)"'
+ok "worktrees: other caches stay, apart" "$(in_folder "$repo" "${small[@]}" --cache dist --cache target -- "$left" 2>/dev/null), $(in_folder "$tmp/piece" "${small[@]}" --cache dist --cache target -- "$left" 2>/dev/null)" "repo 0, piece 0"
 "$run" repo set $of --disk 300M
 big='head -c 180M /dev/zero > big; sleep 15'
 a=$(in_folder "$repo" -d "${small[@]}" -- "$big" 2>/dev/null); b=$(in_folder "$tmp/piece" -d "${small[@]}" -- "$big" 2>/dev/null)

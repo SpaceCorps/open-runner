@@ -1,4 +1,4 @@
-use box_names::{build_folder, folder_project, is_build_output, project_name};
+use box_names::{build_folder, folder_project, is_per_folder, project_name};
 
 #[test]
 fn a_known_repository_names_the_project_whatever_the_folder() {
@@ -22,22 +22,28 @@ fn repositories_do_not_share_a_name() {
 }
 
 #[test]
-fn only_build_output_is_per_folder() {
+fn what_is_made_from_a_folder_is_per_folder() {
     for path in [
         "/work/target",
         "/work/web/node_modules",
+        "/work/dist",
+        "/work/.next",
+        "/work/target-linux",
         "/cargo/target",
-        "/work/a/target",
+        "/cargo-target",
+        "/var/cargo_target",
+        "/var/app.target",
     ] {
-        assert!(is_build_output(path), "{path}");
+        assert!(is_per_folder(path), "{path}");
     }
     for path in [
         "/usr/local/cargo/registry",
         "/usr/local/rustup",
         "/usr/lib/node_modules",
-        "/work/keep",
+        "/var/targets",
+        "/var/mytarget",
     ] {
-        assert!(!is_build_output(path), "{path}");
+        assert!(!is_per_folder(path), "{path}");
     }
     assert_ne!(build_folder("PC", "/a"), build_folder("PC", "/b"));
     assert_ne!(build_folder("PC", "/a"), build_folder("Mac", "/a"));

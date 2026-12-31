@@ -588,9 +588,9 @@ fn cache_key(path: &str) -> String {
     format!("{}-{:08x}", safe.trim_matches('_'), box_names::hash(path) as u32)
 }
 
-/// Where a cache is among the project's caches. Build output of a job from a folder is that folder's own.
+/// Where a cache is among the project's caches. A job from a folder has its own for what is made from that folder.
 fn cache_place(path: &str, origin: &Origin) -> String {
-    if !origin.folder.is_empty() && box_names::is_build_output(path) {
+    if !origin.folder.is_empty() && box_names::is_per_folder(path) {
         let folder = box_names::build_folder(&origin.sender, &origin.folder);
         format!("{folder}/{}", cache_key(path))
     } else {

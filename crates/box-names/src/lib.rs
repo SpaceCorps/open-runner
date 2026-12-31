@@ -28,14 +28,18 @@ pub fn folder_project(repository: &str, folder: &str) -> String {
     }
 }
 
-/// Whether a cache at this path in the container holds what was built from one folder's files. Jobs of different folders
-/// must not share it: cargo would make them wait for each other, and two installs would break node_modules.
-pub fn is_build_output(path: &str) -> bool {
+/// Whether a cache at this path in the container belongs to the folder a job was sent from. All inside the sent folder
+/// (/work) does: it was made from that folder's files, and jobs of two worktrees would mix their results in it. So does
+/// a cargo target folder anywhere ("target", "cargo-target"), named as `drop_build` on the box names it: cargo would
+/// make jobs of different folders wait for each other.
+pub fn is_per_folder(path: &str) -> bool {
     let last = path.rsplit('/').next().unwrap_or_default();
-    last == "target" || (last == "node_modules" && path.starts_with("/work/"))
+    // The box cleans a cache's name: all but letters and digits become "_".
+    let last = last.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    path.starts_with("/work/") || last == "target" || last.ends_with("_target")
 }
 
-/// The folder, among a project's caches, for the build output of jobs sent from `folder` on the computer `sender`.
+/// The folder, among a project's caches, for those of jobs sent from `folder` on the computer `sender`.
 pub fn build_folder(sender: &str, folder: &str) -> String {
     format!("folder-{:016x}", hash(&format!("{sender}\n{folder}")))
 }

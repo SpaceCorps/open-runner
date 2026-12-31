@@ -48,7 +48,7 @@ project_mb() {
     { printf '%s\n' "$root/projects/$1"; jobs_of "$1"; } | tr '\n' '\0' | du -scm --files0-from=- 2>/dev/null | awk 'END { print $1 + 0 }'
 }
 
-# The folder of job $1's own build output among its project's caches, "" when it has none.
+# The folder of job $1's own caches among its project's caches, "" when it has none.
 build_of() { sed -n 's|^\(folder-[0-9a-f]*\)/.*|\1|p' "$1/caches" 2>/dev/null | head -n 1; }
 
 # The folders of the jobs of project $1 that run now, other than job $2.
@@ -174,8 +174,9 @@ building() {
     )
 }
 
-# Deletes what project $1's jobs built, as job $2 ends: build output is big. A folder's own goes once no other job of
-# that folder runs, unless its last job was sent with --env OPEN_RUNNER_KEEP_BUILD=1. What jobs share (sent from the web
+# Deletes what project $1's jobs built (target and node_modules), as job $2 ends: build output is big. A folder's own
+# goes once no other job of that folder runs, unless its last job was sent with --env OPEN_RUNNER_KEEP_BUILD=1; its
+# other caches stay. What jobs share (sent from the web
 # page, or on a repository of the box) goes once no job of the project runs, as do crate downloads where the package
 # cache has them. Other caches stay.
 drop_build() {
@@ -189,7 +190,11 @@ drop_build() {
     fi
     for c in "$root/projects/$1/cache"/folder-*; do
         [ -d "$c" ] && [ ! -L "$c" ] && [ ! -f "$c/keep" ] || continue
-        building "$1" "$2" "${c##*/}" || wipe "$c"
+        ! building "$1" "$2" "${c##*/}" || continue
+        for b in "$c"/target-* "$c"/*_target-* "$c"/*_node_modules-*; do
+            [ ! -d "$b" ] || [ -L "$b" ] || wipe "$b"
+        done
+        rmdir "$c" 2>/dev/null # only once nothing is left in it
     done
     [ -z "$keep" ] || return 0
     ! busy "$1" "$2" || return 0

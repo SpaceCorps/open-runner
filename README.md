@@ -187,14 +187,16 @@ address with a token in it is refused. Submodules are fetched, Git LFS files are
 
 ## Caches
 
-A cache folder is kept between the jobs of its project, with two exceptions, as they fill a disk fast. Build output (a
-cache named `target`, or `node_modules` in the folder) belongs to the folder the job was sent from, so that jobs of two
-worktrees don't wait for each other; it is deleted once no job of that folder runs, so the next job compiles anew. (Jobs
-from the web page or on an added repository share theirs, deleted once no job of the project runs.) Crate downloads are
-deleted while the shared package cache below is in use, once no job of the project runs.
+A cache folder is kept between the jobs of its project. A cache inside the folder (`dist`, `.next`, `target`), and a
+`target` folder anywhere, belongs to the folder the job was sent from, so that jobs of two worktrees don't wait for each
+other or mix their results. Jobs from the web page or on an added repository share theirs.
+
+Build output is not kept, as it fills a disk fast: a `target` cache, or `node_modules` in the folder, is deleted once no
+job of that folder runs, so the next job compiles anew. (What jobs share: `target`, once no job of the project runs.)
+Crate downloads are deleted while the shared package cache below is in use, once no job of the project runs.
 `--env OPEN_RUNNER_KEEP_BUILD=1` keeps both.
 
-Other caches are shared by all jobs of the project, also jobs that run at once. For cargo's downloads in
+Caches outside the folder are shared by all jobs of the project, also jobs that run at once. For cargo's downloads in
 `/usr/local/cargo` Open Runner shares cargo's lock files too. rustup has no lock, and two installs into one folder can
 break it, so jobs that run at once get a toolchain cache (a folder with `rustup` in its name) each.
 

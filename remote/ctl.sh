@@ -342,7 +342,12 @@ case $cmd in
         done ;;
     repo-set) # name, limit
         need_project "$1"
-        conf "$1" "$(url_of "$1")" "$2" ;;
+        # Under the lock, as a sweep may be deleting an entry that has no limit yet.
+        (
+            flock 8
+            need_project "$1"
+            conf "$1" "$(url_of "$1")" "$2"
+        ) 8> "$root/projects/$1/lock" ;;
     repo-clean) # name: all but the repository itself and its settings
         need_project "$1"
         busy "$1" '' && { echo "open-runner: a job of $1 is running" >&2; exit 6; }
