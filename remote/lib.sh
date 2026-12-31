@@ -76,7 +76,18 @@ remember() { # job folder
         state=lost
         [ ! -f "$1/exit" ] || state=$(cat "$1/state")
         keep "$ID" "$ID" open-runner "$REPOSITORY" "$PROJECT" "$state" "$(cat "$1/started")" "$end" "$CPU" "$usec" "$peak" "$SOURCE" "$TITLE"
+        if [ -s "$1/phases" ] || [ -s "$1/worker-phases" ]; then
+            mkdir -p "$root/history-phases"
+            phase_records "$1" "$ID" > "$root/history-phases/.$ID.$$" && mv "$root/history-phases/.$ID.$$" "$root/history-phases/$ID"
+        fi
     )
+}
+
+# Separate protocol records: older clients ignore short lines rather than misparse free-text titles.
+phase_records() {
+    for file in "$1/phases" "$1/worker-phases"; do
+        [ ! -f "$file" ] || awk -F '\t' -v id="$2" 'NF==2 && $1 ~ /^[a-z_]+$/ && $2 ~ /^[0-9]+$/ {printf "phase\t%s\t%s\t%s\n", id, $1, $2}' "$file"
+    done
 }
 
 # Why the command of job folder $1 failed, as far as its log says: tests, build, command (not found) or nothing. Kept in

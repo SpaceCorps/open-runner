@@ -38,6 +38,11 @@ ok "files, .gitignore, environment" "$out" "hello
 .gitignore in.txt link it's \$HOME"
 ok "results come back" "$(cat open-runner-out/*/out/r)" r
 first=$("$run" list | awk 'NR == 2 { print $1 }')
+# Actual Docker receipt, not a phase guess from total wall time.
+phases=$("$run" list --json | python3 -c 'import json,sys; print(json.dumps(next(j for j in json.load(sys.stdin) if j["id"] == sys.argv[1])["phases"]))' "$first")
+for key in admission_s setup_s attached_s container_s artifact_copy_s teardown_s; do
+    ok "completed phase $key" "$(printf '%s' "$phases" | grep -c "\"$key\"")" 1
+done
 kept() { on_box 'cd "$HOME/.open-runner/jobs/'"$1"'" && ls -d work results log exit 2>/dev/null | tr "\n" " "'; }
 ok "the work folder goes with the job, log and results stay" "$(kept "$first")" "exit log results "
 "$run" fetch "$first" in.txt >/dev/null 2>&1; ok "other files are gone" $(($? != 0)) 1

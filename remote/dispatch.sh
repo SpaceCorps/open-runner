@@ -101,6 +101,7 @@ reserve() {
 # Stage first, then launch once. Never resubmit after an ambiguous SSH failure.
 # Keep the authoritative log and declared results on the coordinator.
 dispatch() {
+    phase_dispatch=$(monotonic_seconds)
     address=$(cat address)
     remote='cd -P "$HOME/.open-runner-worker/jobs/'"$ID"'" || exit 1; '
     echo "$limit" > limit
@@ -112,6 +113,7 @@ dispatch() {
     worker_ssh "$address" "$remote"'mv ready launched && {
         setsid nohup sh ./supervise.sh "$PWD" worker </dev/null >/dev/null 2>&1 &
     }' </dev/null 2>> log || note "checking whether the worker started"
+    phase dispatch_s "$phase_dispatch"
     rm -f env
     # The original checkout is now on the worker. Fetching undeclared files
     # uses that copy, never stale inputs on the coordinator.
@@ -150,8 +152,13 @@ dispatch() {
         fi
         sleep 1
     done
+    phase_return=$(monotonic_seconds)
     # What the job used was measured on the worker.
-    [ "$outcome" = lost ] || worker_ssh "$address" "$remote"'cat usage 2>/dev/null || :' </dev/null > usage 2>> log || :
+    if [ "$outcome" != lost ] && worker_ssh "$address" "$remote"'printf "%s\n" "$(cat usage 2>/dev/null || :)"; cat phases 2>/dev/null || :' </dev/null > usage-and-phases 2>> log; then
+        head -n 1 usage-and-phases > usage
+        tail -n +2 usage-and-phases > worker-phases.new && mv worker-phases.new worker-phases
+        rm -f usage-and-phases
+    fi
     if [ -s outs ] && [ "$outcome" != lost ]; then
         mkdir -p results
         if ! worker_ssh "$address" "$remote"'[ -d results ] || mkdir results; tar -cf - -C results .' </dev/null |
@@ -162,5 +169,6 @@ dispatch() {
         rmdir results 2>/dev/null || :
     fi
     (flock 8; make_room "$PROJECT" "$limit" "$job" caches | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
+    phase coordinator_return_s "$phase_return"
     finish "$outcome" "$code"
 }

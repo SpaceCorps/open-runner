@@ -188,6 +188,18 @@ A folder you send has a limit too, under the folder's name: 100 GB until you cha
 The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An
 address with a token in it is refused. Submodules are fetched, Git LFS files are not.
 
+### Measured job phases
+
+`list --json`, `list`, and the dashboard job details show completed phase receipts where available.
+Admission wait is measured after upload, including admission checks; setup covers runner-side
+preparation before launching Docker. Docker attached time includes image/startup and container
+execution. Container execution is independently reported only if Docker provides valid start and
+finish timestamps. Teardown starts when the attached client exits; artifact-copy time is included
+in teardown, not additive. Remote workers report their own durations (no cross-machine clock
+subtraction), plus coordinator setup, dispatch and return. Missing/older receipts remain absent;
+phase sums are not a performance estimate or replacement for billing. Completed receipts remain
+in history and are optionally sent as phase counters to OBOP.
+
 ## Caches
 
 A cache folder is kept between the jobs of its project. Build output (`target`) and downloaded crates stay warm

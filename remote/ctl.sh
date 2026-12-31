@@ -43,6 +43,7 @@ list() {
             printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$now" "$(cat "$d/exit" 2>/dev/null)" \
                 "$(cat "$d/started" 2>/dev/null)" "$(cat "$d/ended" 2>/dev/null)" "$CPU" "$MEM_MB" "$DISK_MB" "$TIMEOUT" "$PRIORITY" \
                 "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$FOLDER" "$REPOSITORY" "$because" "$TITLE"
+            phase_records "$d" "$ID"
         )
     done
 }
@@ -172,6 +173,7 @@ collect_history() {
     rm -f "$root/history/.row"
     touch -d "@$now" "$root/history/.collected"
     find "$root/history" -maxdepth 1 -type f ! -name '.*' -exec cat {} + | tr '\r' ' '
+    [ ! -d "$root/history-phases" ] || find "$root/history-phases" -maxdepth 1 -type f ! -name '.*' -exec cat {} +
 }
 
 # One reading of a machine by RustTaskManager's command line tool, for the Task Manager page, compressed. Read only. The

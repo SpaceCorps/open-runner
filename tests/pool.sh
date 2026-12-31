@@ -69,6 +69,7 @@ expect "$id" done local
 "$run" cancel "$b"
 expect "$b" cancelled mini
 expect "$c" done mini
+"$run" list --json | python3 -c 'import json,sys; p=next(j for j in json.load(sys.stdin) if j["id"] == sys.argv[1])["phases"]; assert {"admission_s","coordinator_setup_s","dispatch_s","setup_s","attached_s","container_s","artifact_copy_s","teardown_s","coordinator_return_s"}.issubset(p)' "$c"
 test "$("$run" logs "$c")" = hello
 "$run" fetch "$c"
 "$run" fetch "$c" 'more files'

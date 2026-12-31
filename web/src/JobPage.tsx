@@ -97,6 +97,21 @@ export function JobPage(props: { id: string; overview: Overview; refresh: () => 
     ["Id", job.id],
   ];
 
+  const phaseLabels: Record<string, string> = {
+    admission_s: "Admission wait (after upload)",
+    coordinator_setup_s: "Coordinator setup",
+    dispatch_s: "Worker dispatch",
+    setup_s: "Runner setup",
+    attached_s: "Docker attached (includes startup)",
+    container_s: "Container execution (within attached)",
+    artifact_copy_s: "Artifact copy (within teardown)",
+    teardown_s: "Runner teardown",
+    coordinator_return_s: "Coordinator return",
+  };
+  for (const [key, label] of Object.entries(phaseLabels)) {
+    const value = job.phases?.[key];
+    if (value !== undefined) facts.push([label, span(value)]);
+  }
   return (
     <div className="flex h-full min-h-[32rem] flex-col gap-4 p-4 md:p-6">
       {back}
