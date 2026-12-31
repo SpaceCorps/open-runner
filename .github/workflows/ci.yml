@@ -56,6 +56,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --locked
+      - run: sh tests/cpu-cache.sh
       # Pull first so Docker's progress stays out of the job output under test.
       - run: docker pull debian:stable-slim
       - run: tests/e2e.sh

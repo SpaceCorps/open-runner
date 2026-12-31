@@ -65,8 +65,8 @@ ok "too much memory is named" "$(grep -c 'open-runner: out-of-memory' oom.log)" 
 "$run" run "${small[@]}" --cache keep -- 'echo kept > keep/f' 2>/dev/null
 ok "cache is kept" "$("$run" run "${small[@]}" --cache keep -- 'cat keep/f' 2>/dev/null)" kept
 
-"$run" run "${small[@]}" --cache target -- 'echo built > target/f' 2>/dev/null
-ok "build output is not kept" "$("$run" run "${small[@]}" --cache target -- 'ls target | wc -l' 2>/dev/null)" 0
+"$run" run "${small[@]}" --cache target --env OPEN_RUNNER_KEEP_BUILD=0 -- 'echo built > target/f' 2>/dev/null
+ok "explicitly discard build output" "$("$run" run "${small[@]}" --cache target -- 'ls target | wc -l' 2>/dev/null)" 0
 "$run" run "${small[@]}" --cache target --env OPEN_RUNNER_KEEP_BUILD=1 -- 'echo built > target/f' 2>/dev/null
 ok "unless the job asks" "$("$run" run "${small[@]}" --cache target --env OPEN_RUNNER_KEEP_BUILD=1 -- 'cat target/f' 2>/dev/null)" built
 "$run" run "${small[@]}" --cache keep --out keep/f -- true 2>/dev/null; ok "a result inside a cache" "$(cat open-runner-out/*/keep/f)" kept

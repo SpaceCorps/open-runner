@@ -421,17 +421,21 @@ fn workers(host: &Host, command: WorkerCommand) -> Result<()> {
 
 fn print_workers(pool: &[jobs::Worker]) {
     println!(
-        "{:<16} {:<8} {:<14} {:<10} {:>12} {:>18}",
-        "WORKER", "STATE", "OS", "ARCH", "CPU", "JOB MEMORY (MB)"
+        "{:<16} {:<8} {:<14} {:<10} {:>12} {:>24} {:>18}",
+        "WORKER", "STATE", "OS", "ARCH", "JOB CPU", "CPU AVG (threads/window)", "JOB MEMORY (MB)"
     );
     for w in pool {
         println!(
-            "{:<16} {:<8} {:<14} {:<10} {:>12} {:>18}",
+            "{:<16} {:<8} {:<14} {:<10} {:>12} {:>24} {:>18}",
             w.name,
             if w.online { "online" } else { "offline" },
             w.os,
             w.arch,
             format!("{}/{}", w.jobs_cpu, w.threads),
+            match (w.cpu_busy_1m, w.cpu_window_s) {
+                (Some(b), Some(s)) => format!("{b:.1}/{} ({s:.0}s)", w.threads),
+                _ => "not measured".into(),
+            },
             format!("{}/{}", w.jobs_mb, w.budget_mb)
         );
     }
@@ -624,9 +628,22 @@ fn status(host: &Host, json: bool) -> Result<()> {
     let count = |s: &str| o.jobs.iter().filter(|j| j.state == s).count();
     let gb = |mb: u64| mb as f64 / 1024.0;
     println!("{}: {} running, {} waiting", m.name, count("running"), count("queued"));
-    match m.cpu_busy {
-        Some(busy) => println!("CPU     {busy:.1} of {} threads busy, load {:.1}", m.threads, m.load),
-        None => println!("CPU     load {:.1} on {} threads", m.load, m.threads),
+    match (m.cpu_busy_1m, m.cpu_window_s, m.cpu_busy) {
+        (Some(busy), Some(window), _) => println!(
+            "CPU     {busy:.1} of {} threads busy (avg {:.0}s{}), load {:.1}",
+            m.threads,
+            window,
+            if window < 59.5 { ", warming up" } else { "" },
+            m.load
+        ),
+        (_, _, Some(busy)) => println!(
+            "CPU     {busy:.1} of {} threads busy (instant; older worker), load {:.1}",
+            m.threads, m.load
+        ),
+        _ => println!(
+            "CPU     1m average collecting samples; load {:.1} on {} threads",
+            m.load, m.threads
+        ),
     }
     println!("Memory  {:.1} of {:.1} GB free", gb(m.mem_free_mb), gb(m.mem_mb));
     if m.budget_auto {
