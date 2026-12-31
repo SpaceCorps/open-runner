@@ -571,6 +571,7 @@ dependencies = [
  "jiff",
  "obop-metrics",
  "package-cache",
+ "projects",
  "rpassword",
  "serde",
  "serde_json",
@@ -634,6 +635,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "projects"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "projects-tests"
+version = "0.1.0"
+dependencies = [
+ "projects",
+ "tempfile",
 ]
 
 [[package]]
