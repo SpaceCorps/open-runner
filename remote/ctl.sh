@@ -39,6 +39,7 @@ list() {
             now=$(state "$d")
             because=
             [ "$now" != failed ] || because=$(why "$d")
+            [ "$now" != disk-full ] || because=$(cat "$d/why" 2>/dev/null)
             printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$now" "$(cat "$d/exit" 2>/dev/null)" \
                 "$(cat "$d/started" 2>/dev/null)" "$(cat "$d/ended" 2>/dev/null)" "$CPU" "$MEM_MB" "$DISK_MB" "$TIMEOUT" "$PRIORITY" \
                 "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$FOLDER" "$REPOSITORY" "$because" "$TITLE"

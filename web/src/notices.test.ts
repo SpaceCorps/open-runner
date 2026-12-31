@@ -19,10 +19,16 @@ const overview = (jobs: Job[], more: Partial<typeof box> = {}) =>
 const none = new Set<string>();
 
 describe("notices", () => {
-  test("a full disk offers a higher limit and a clean-up", () => {
-    const [notice] = notices(overview([job({})]), none);
+  test("a full project offers twice its limit and a clean-up", () => {
+    const [notice] = notices(overview([job({ why: "repo:51200", disk_mb: 40960 })]), none);
     expect(notice?.title).toBe("app ran out of disk");
     expect(notice?.fixes.map(label)).toEqual(["Raise its limit to 100 GB", "Clean up its storage"]);
+  });
+
+  test("a job over its own --disk is not offered the project's limit", () => {
+    const [notice] = notices(overview([job({})]), none);
+    expect(notice?.advice).toContain("--disk");
+    expect(notice?.fixes.map(label)).toEqual(["Clean up its storage"]);
   });
 
   test("one per project and reason, the newest, and none that were dismissed", () => {

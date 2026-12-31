@@ -200,6 +200,8 @@ while kill -0 "$client" 2>/dev/null; do
             all=$(($(project_mb "$PROJECT") + ${layer:-0} / 1048576))
             if [ "$all" -gt "$limit" ]; then
                 result=disk-full
+                # Which limit it was: the project's, not the job's own --disk.
+                echo "repo:$limit" > why
                 note "stopped: $PROJECT uses $all MB of disk with its caches, its limit is $limit MB (see 'open-runner repo set')"
             fi
         fi
