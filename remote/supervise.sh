@@ -13,6 +13,14 @@ if [ "${2:-}" = disk-sample ]; then
     exit $?
 fi
 
+# Only completed intervals are emitted. Host-local monotonic clocks avoid wall-clock jumps
+# and are never subtracted across machines. The container interval is a Docker receipt.
+phase() {
+    phase_end=${3:-$(monotonic_seconds)}
+    uint "$2" && uint "$phase_end" && [ "$phase_end" -ge "$2" ] || return 0
+    printf '%s\t%s\n' "$1" "$((phase_end - $2))" >> phases
+}
+
 set_state() { printf '%s\n' "$1" > state.new && mv state.new state; }
 note() { printf 'open-runner: %s\n' "$1" >> log; }
 
@@ -134,6 +142,7 @@ use_cache() {
 }
 
 : >> log
+phase_entered=$(monotonic_seconds)
 echo "$$ $boot" > pid
 # A worker is sent the address with the job; here it is the box's setting.
 [ "${2:-}" = worker ] || { cat "$root/package_cache" 2>/dev/null || :; } > cache_url
@@ -174,6 +183,8 @@ else
 fi
 [ -f cancel ] && finish cancelled 130
 
+phase_admitted=$(monotonic_seconds)
+if [ "${2:-}" != worker ]; then phase admission_s "$phase_entered" "$phase_admitted"; fi
 started=$(date +%s)
 echo "$started" > started
 
@@ -203,12 +214,15 @@ if [ -n "$COMMIT" ]; then
 fi
 
 if [ -s address ]; then
+    phase coordinator_setup_s "$phase_admitted"
     dispatch
 fi
 
 ceiling_mb=
 soften
 use_cache
+phase_launch=$(monotonic_seconds)
+phase setup_s "$phase_admitted" "$phase_launch"
 sh ./run.sh >> log 2>&1 &
 client=$!
 measure "$client" &
@@ -217,6 +231,22 @@ watch_job
 # watch_job returns only after the actual attached client is gone, never on a disk timeout.
 wait "$client"
 code=$?
+phase_exited=$(monotonic_seconds)
+phase attached_s "$phase_launch" "$phase_exited"
+# One bounded inspection gives an actual container execution receipt, not a split inferred
+# from the client lifetime (which may include image pull/startup). Missing receipt stays unknown.
+container_info=$(docker_bounded 5 inspect -f '{{.State.StartedAt}} {{.State.FinishedAt}} {{.State.OOMKilled}}' "$container" 2>/dev/null) || container_info=
+container_start= container_end= oom=
+read -r container_start container_end oom <<EOF
+$container_info
+EOF
+case "$container_start $container_end" in *0001-01-01*) ;; ????-??-??T*Z\ ????-??-??T*Z)
+    from=$(date -d "$container_start" +%s 2>/dev/null) || from=
+    to=$(date -d "$container_end" +%s 2>/dev/null) || to=
+    uint "$from" && uint "$to" && [ "$to" -ge "$from" ] && phase container_s "$from" "$to"
+    ;;
+    *) ;;
+esac
 # The meter may itself be waiting on an unresponsive Docker daemon; do not let an optional
 # measurement delay the actual result. Its Docker inspection has its own short deadline.
 if kill -0 "$meter" 2>/dev/null; then
@@ -228,7 +258,7 @@ fi
 if [ -z "$result" ]; then
     if [ "$code" -eq 0 ]; then
         result=done
-    elif [ "$(docker_bounded 5 inspect -f '{{.State.OOMKilled}}' "$container" 2>/dev/null)" = true ]; then
+    elif [ "$oom" = true ]; then
         result=out-of-memory
         if [ -n "$ceiling_mb" ]; then
             note "ran out of memory: it had $MEM_MB MB set aside (--mem) and may use up to $ceiling_mb MB while the machine has them free, and they ran out"
@@ -243,6 +273,7 @@ elif [ "$code" -eq 0 ]; then
 fi
 
 # Results are copied out through Docker, because a cache folder is mounted over it and not part of ./work.
+phase_outputs=$(monotonic_seconds)
 while IFS= read -r out; do
     to=$(dirname "results/$out")
     # -L: a result that is a link must not stay one, as what it points to goes with the work folder.
@@ -251,8 +282,10 @@ while IFS= read -r out; do
         if [ "$result" = done ]; then result=failed; code=125; fi
     fi
 done < outs
+[ ! -s outs ] || phase artifact_copy_s "$phase_outputs"
 # Artifact collection and actual exit are already resolved. Do not indefinitely wait on
 # optional container removal/chown/cache/disk cleanup before recording the terminal state.
 touch .cleanup-pending
 run_cleanup_bounded 30 finalize-cleanup "$limit" || note "teardown cleanup deferred after failure or deadline"
+phase teardown_s "$phase_exited"
 finish "$result" "$code" cleanup-attempted
