@@ -86,4 +86,18 @@ make_room p 1 "$job" keep >/dev/null
 make_room p 1 "$job" keep >/dev/null
 [ -d "$own" ]
 [ ! -e "$gone" ]
+# What another running job has built is kept like the rest: it counts, so what make_room takes of it lowers the use.
+# A job that runs on a worker builds there: the box's copy of its folder counts and can be reclaimed.
+fill
+head -c 3000000 /dev/zero > "$gone/target-1/f"
+rm "$other/built"
+without=$(kept_mb p "$job")
+: > "$other/built"
+[ "$(kept_mb p "$job")" -gt "$without" ]
+rm "$other/built"
+echo somewhere > "$other/address"
+[ "$(kept_mb p "$job")" -gt "$without" ]
+make_room p 1 "$job" keep >/dev/null
+[ ! -e "$gone" ]
+rm "$other/address"
 echo 'rolling CPU and bounded cache policy fixtures passed'

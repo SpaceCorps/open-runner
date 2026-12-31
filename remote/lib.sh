@@ -58,14 +58,19 @@ others() {
     done
 }
 
-# What counts against project $1's limit for its job $2: all that is kept, and what $2 uses. The folders and the build
-# output of other jobs that run now are theirs, so that jobs of one repository don't stop each other.
+# The folder of the caches that job $1 still builds in on this box, "" when its command is over, or when it runs on a
+# worker, which has its own copy.
+building_of() { [ -f "$1/built" ] || [ -s "$1/address" ] || build_of "$1"; }
+
+# What counts against project $1's limit for its job $2: all that is kept, and what $2 uses. The job folders of other
+# jobs that run now, and the folders of caches they still build in, are theirs, so that jobs of one repository don't
+# stop each other.
 kept_mb() {
     mine=$(build_of "$2")
     all_mb=$(project_mb "$1")
     theirs_mb=$(others "$1" "$2" | while IFS= read -r d; do
         printf '%s\n' "$d"
-        f=$(build_of "$d")
+        f=$(building_of "$d")
         [ -z "$f" ] || [ "$f" = "$mine" ] || printf '%s\n' "$root/projects/$1/cache/$f"
     done | tr '\n' '\0' | du -scm --files0-from=- 2>/dev/null | awk 'END { print $1 + 0 }')
     echo $((all_mb > theirs_mb ? all_mb - theirs_mb : 0))
@@ -168,7 +173,7 @@ busy() { [ -n "$(others "$1" "$2")" ]; }
 building() {
     others "$1" "$2" | (
         while IFS= read -r d; do
-            [ ! -f "$d/built" ] && [ "$(build_of "$d")" = "$3" ] && exit 0
+            [ "$(building_of "$d")" = "$3" ] && exit 0
         done
         exit 1
     )
