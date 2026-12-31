@@ -61,10 +61,17 @@ keep() { # name of the line, its fields
 }
 # Whether the job of folder $1 has its line in history/. A line from before it held the folder gets it now, while the
 # job's folder is still there to say.
+# It is asked for every job's folder on every look, so it starts no program for a line that is as it should be.
+TAB=$(printf '\t')
 recorded() {
     f=$root/history/${1##*/}
     [ -f "$f" ] || return 1
-    [ "$(awk -F '\t' '{ print NF; exit }' "$f")" != 12 ] ||
+    line= tabs=0
+    IFS= read -r line < "$f"
+    while [ "$line" != "${line#*"$TAB"}" ]; do
+        line=${line#*"$TAB"} tabs=$((tabs + 1))
+    done
+    [ "$tabs" != 11 ] ||
         keep "${1##*/}" "$(cat "$f")" "$([ -L "$1" ] || { FOLDER='' && . "$1/meta" && printf %s "$FOLDER"; })"
 }
 remember() { # job folder

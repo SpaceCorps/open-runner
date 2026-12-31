@@ -69,6 +69,7 @@ export function Breakdown({
   rename,
   remove,
   drop,
+  saving,
 }: {
   crumbs: Crumb[];
   /** Shows these steps; none closes the panel. */
@@ -84,6 +85,8 @@ export function Breakdown({
   remove: (project: string) => void;
   /** Saves the projects without one rule. */
   drop: (projects: Project[]) => void;
+  /** A change of the projects is on its way: the next one would be made to the old ones. */
+  saving: boolean;
 }) {
   // What is shown while the panel slides shut.
   const kept = useRef(crumbs);
@@ -282,6 +285,7 @@ export function Breakdown({
                       <Button
                         size="sm"
                         variant="ghost"
+                        disabled={saving}
                         aria-label={`Take ${value} out of ${project.name}`}
                         onClick={() => drop(assign(projects, kind, value, ""))}
                       >

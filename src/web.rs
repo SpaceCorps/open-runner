@@ -192,7 +192,9 @@ impl App {
                 Ok(message(200, "the price is set"))
             }
             (Method::Post, ["api", "projects"]) => {
-                projects::save(&self.projects(), &body::<Vec<projects::Project>>(r)?)?;
+                // The ones the page changed, and what they are to be.
+                let (was, next) = body::<(Vec<projects::Project>, Vec<projects::Project>)>(r)?;
+                projects::replace(&self.projects(), &was, &next)?;
                 Ok(message(200, "the projects are saved"))
             }
             (Method::Get, ["api", "tasks", machine]) => {

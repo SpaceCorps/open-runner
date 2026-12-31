@@ -1,4 +1,4 @@
-use projects::{Project, check, folder_key, load, project_of, save};
+use projects::{Project, check, folder_key, load, project_of, replace, save};
 
 fn project(name: &str, organizations: &[&str], repositories: &[&str], folders: &[&str]) -> Project {
     let owned = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
@@ -75,4 +75,59 @@ fn they_are_kept() {
     assert!(save(&path, &[project("", &[], &[], &[])]).is_err());
     save(&path, &[]).unwrap();
     assert_eq!(load(&path).unwrap(), []);
+}
+
+#[test]
+fn names_are_counted_in_characters() {
+    let one = |name: &str| check(&[project(name, &[], &[], &[])]);
+    assert!(one(&"\u{44f}".repeat(80)).is_ok());
+    assert!(one(&"\u{44f}".repeat(81)).is_err());
+    assert!(check(&[project("A", &[], &[], &[&format!("/{}", "\u{44f}".repeat(900))])]).is_ok());
+}
+
+#[test]
+fn the_names_of_other_lines_are_taken() {
+    for name in ["Total", "other", "No project"] {
+        assert!(check(&[project(name, &[], &[], &[])]).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn owners_of_any_server() {
+    let all = [project("P", &["~ann", "\u{c4}cme"], &["~bob/a b"], &[])];
+    check(&all).unwrap();
+    assert_eq!(project_of(&all, "~ann", "~ann/x", ""), Some("P"));
+    assert_eq!(project_of(&all, "\u{e4}cme", "\u{e4}cme/x", ""), Some("P"));
+}
+
+#[test]
+fn a_change_to_old_projects_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("projects.toml");
+    let a = [project("A", &["acme"], &[], &[])];
+    let b = [project("B", &[], &[], &[])];
+    replace(&path, &[], &a).unwrap();
+    assert!(replace(&path, &[], &b).is_err());
+    assert_eq!(load(&path).unwrap(), a);
+    replace(&path, &a, &b).unwrap();
+    assert_eq!(load(&path).unwrap(), b);
+}
+
+#[test]
+fn many_save_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("projects.toml");
+    let one = [project("A", &["acme"], &[], &[])];
+    save(&path, &one).unwrap();
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..50 {
+                    save(&path, &one).unwrap();
+                    assert_eq!(load(&path).unwrap(), one);
+                }
+            });
+        }
+    });
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }

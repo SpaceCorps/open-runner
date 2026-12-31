@@ -323,7 +323,7 @@ and stays when jobs are deleted.
 
 Under "Projects" the costs are sorted by projects of your own. A project names organizations, repositories (`owner/name`)
 and folders (the start of a path as jobs report it, with either slash; a Windows path in any case). A job is in at most
-one project, and the most specific rule wins: a folder (the longest first), then the repository, then the organization.
+one project (none can be called Total, Other or No project), and the most specific rule wins: a folder (the longest first), then the repository, then the organization.
 Click a row for a side panel that breaks it down by project, repository and folder down to the jobs, and add any of them
 to a project there. Projects are kept in `projects.toml` next to the prices. A job's folder is kept in the history from
 now on, and for older jobs only while their own folder is still on the box.

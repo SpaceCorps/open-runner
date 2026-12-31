@@ -5,13 +5,20 @@
 //! then the organization. web/src/projects.ts follows the same rules; change both together.
 
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 const MOST_PROJECTS: usize = 100;
 const MOST_RULES: usize = 500;
+/// The labels that the graph and the tables use beside the names of projects.
+const TAKEN: [&str; 3] = ["total", "other", "no project"];
+
+/// Held while the file is written, so that one change does not come between another's reading and writing.
+static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,7 +70,7 @@ pub fn project_of<'a>(projects: &'a [Project], owner: &str, repository: &str, fo
     let has = |list: fn(&Project) -> &Vec<String>, value: &str| {
         projects
             .iter()
-            .find(|p| list(p).iter().any(|v| v.eq_ignore_ascii_case(value)))
+            .find(|p| list(p).iter().any(|v| v.to_lowercase() == value.to_lowercase()))
     };
     longest
         .or_else(|| {
@@ -76,15 +83,12 @@ pub fn project_of<'a>(projects: &'a [Project], owner: &str, repository: &str, fo
 }
 
 fn plain(text: &str, most: usize) -> bool {
-    !text.is_empty() && text.trim() == text && text.len() <= most && !text.chars().any(char::is_control)
+    !text.is_empty() && text.trim() == text && text.chars().count() <= most && !text.chars().any(char::is_control)
 }
 
 /// An owner's or a repository's name.
 fn part(text: &str) -> bool {
-    text != "."
-        && text != ".."
-        && plain(text, 100)
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    text != "." && text != ".." && plain(text, 100) && !text.contains('/')
 }
 
 /// Refuses projects that are not right, or a rule that two of them have.
@@ -98,6 +102,11 @@ pub fn check(projects: &[Project]) -> Result<()> {
     for p in projects {
         ensure!(plain(&p.name, 80), "a project needs a name of at most 80 characters");
         ensure!(
+            !TAKEN.contains(&p.name.to_lowercase().as_str()),
+            "a project can't be called '{}'",
+            p.name
+        );
+        ensure!(
             names.insert(p.name.to_lowercase()),
             "there is already a project '{}'",
             p.name
@@ -108,7 +117,7 @@ pub fn check(projects: &[Project]) -> Result<()> {
         );
         for o in &p.organizations {
             ensure!(part(o), "'{o}' is not an organization");
-            if !rules.insert(format!("o{}", o.to_ascii_lowercase())) {
+            if !rules.insert(format!("o{}", o.to_lowercase())) {
                 bail!("the organization '{o}' is in two places");
             }
         }
@@ -117,7 +126,7 @@ pub fn check(projects: &[Project]) -> Result<()> {
                 r.split_once('/').is_some_and(|(o, n)| part(o) && part(n)),
                 "'{r}' is not owner/name"
             );
-            if !rules.insert(format!("r{}", r.to_ascii_lowercase())) {
+            if !rules.insert(format!("r{}", r.to_lowercase())) {
                 bail!("the repository '{r}' is in two places");
             }
         }
@@ -143,14 +152,40 @@ pub fn load(path: &Path) -> Result<Vec<Project>> {
     Ok(file.project)
 }
 
-/// Replaces all of them. The file is renamed into place, so that a reader never sees half of it.
+/// Replaces all of them.
 pub fn save(path: &Path, projects: &[Project]) -> Result<()> {
+    let _one = writing();
+    write(path, projects)
+}
+
+/// Replaces all of them, unless they are no longer `was`, the ones that the change was made to: another change would
+/// be lost.
+pub fn replace(path: &Path, was: &[Project], projects: &[Project]) -> Result<()> {
+    let _one = writing();
+    ensure!(
+        load(path)? == was,
+        "the projects have been changed in the meantime; try again"
+    );
+    write(path, projects)
+}
+
+fn writing() -> MutexGuard<'static, ()> {
+    // It guards no data, so one that panicked left nothing wrong behind.
+    WRITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The file is written beside its place, under a name of its own, and renamed into place, so that a reader never sees
+/// half of it.
+fn write(path: &Path, projects: &[Project]) -> Result<()> {
     check(projects)?;
-    std::fs::create_dir_all(path.parent().context("not a file")?)?;
-    let new = path.with_extension("new");
+    let dir = path.parent().context("not a file")?;
+    std::fs::create_dir_all(dir)?;
     let text = toml::to_string(&File {
         project: projects.to_vec(),
     })?;
-    std::fs::write(&new, text).with_context(|| format!("can't write {}", new.display()))?;
-    std::fs::rename(&new, path).with_context(|| format!("can't write {}", path.display()))
+    let failed = || format!("can't write {}", path.display());
+    let mut new = tempfile::NamedTempFile::new_in(dir).with_context(failed)?;
+    new.write_all(text.as_bytes()).with_context(failed)?;
+    new.persist(path).with_context(failed)?;
+    Ok(())
 }

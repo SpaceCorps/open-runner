@@ -52,6 +52,7 @@ export function Costs() {
   /** The project being renamed, or "" for a new one. */
   const [naming, setNaming] = useState<string>();
   const [removing, setRemoving] = useState<string>();
+  const [saving, setSaving] = useState(false);
   /** Counts up when the price or the projects have changed, to read them again. */
   const [changed, setChanged] = useState(0);
 
@@ -97,10 +98,16 @@ export function Costs() {
 
   const projects = report.projects;
   const save = async (next: Project[]) => {
-    await api.setProjects(next);
-    last = { ...report, projects: next };
-    setReport(last);
-    setChanged((n) => n + 1);
+    setSaving(true);
+    try {
+      await api.setProjects(projects, next);
+      last = { ...report, projects: next };
+      setReport(last);
+    } finally {
+      setSaving(false);
+      // Also after a refusal: the projects were changed elsewhere, and are to be read again.
+      setChanged((n) => n + 1);
+    }
   };
   const byProject = view === "projects";
   const what = byProject ? "project" : "organization";
@@ -329,6 +336,7 @@ export function Costs() {
         rename={setNaming}
         remove={setRemoving}
         drop={(next) => void save(next).catch((e: unknown) => setTrouble(text(e)))}
+        saving={saving}
       />
       {assigning ? (
         <AssignDialog

@@ -43,23 +43,27 @@ export function CostGraph({
 }) {
   const [over, setOver] = useState<number | null>(null);
   const bars = series(jobs, unit, day, prices);
-  const line = (name: string, color: string, its: CostJob[]) => ({
+  // `id` tells the lines apart: a project may have the name of another line.
+  const line = (id: string, name: string, color: string, its: CostJob[]) => ({
+    id,
     name,
     color,
     bars: series(its, unit, day, prices),
   });
   // The total first, so that a line that runs along it stays in sight.
   const lines = [
-    { name: "Total", color: TOTAL, bars },
+    { id: "total", name: "Total", color: TOTAL, bars },
     ...[
       ...keys.map((key, i) =>
         line(
+          `k:${key}`,
           label(key),
           COLORS[i]!,
           jobs.filter((j) => keyOf(j) === key),
         ),
       ),
       line(
+        "other",
         "Other",
         OTHER,
         jobs.filter((j) => !keys.includes(keyOf(j))),
@@ -69,7 +73,7 @@ export function CostGraph({
   const values = (i: number) =>
     lines
       .filter((l, n) => n === 0 || l.bars[i]!.cost > 0)
-      .map((l) => ({ name: l.name, color: l.color, cost: usd(l.bars[i]!.cost) }));
+      .map((l) => ({ id: l.id, name: l.name, color: l.color, cost: usd(l.bars[i]!.cost) }));
   const top = Math.max(...bars.map((b) => b.cost));
   const at = over === null ? undefined : bars[over];
   const past = bars.filter((b) => b.from.getTime() <= Date.now()).length;
@@ -102,7 +106,7 @@ export function CostGraph({
         >
           {lines.map((l) => (
             <polyline
-              key={l.name}
+              key={l.id}
               points={l.bars
                 .slice(0, past)
                 .map((b, i) => `${x(i)},${100 - height(b.cost)}`)
@@ -110,7 +114,7 @@ export function CostGraph({
               fill="none"
               stroke={l.color}
               strokeWidth="2"
-              strokeDasharray={l.name === "Other" ? "4 3" : undefined}
+              strokeDasharray={l.id === "other" ? "4 3" : undefined}
               strokeLinejoin="round"
               strokeLinecap="round"
               vectorEffect="non-scaling-stroke"
@@ -121,7 +125,7 @@ export function CostGraph({
           ? lines.map((l, n) =>
               n === 0 || l.bars[over]!.cost > 0 ? (
                 <span
-                  key={l.name}
+                  key={l.id}
                   className="pointer-events-none absolute size-2 -translate-x-1/2 translate-y-1/2 rounded-full ring-2 ring-card"
                   style={{
                     left: `${x(over)}%`,
@@ -162,7 +166,7 @@ export function CostGraph({
             style={x(over) < 50 ? { left: `${x(over) + 2}%` } : { right: `${102 - x(over)}%` }}
           >
             {values(over).map((v) => (
-              <span key={v.name} className="flex items-center gap-2">
+              <span key={v.id} className="flex items-center gap-2">
                 <span className="size-2 shrink-0 rounded-full" style={{ background: v.color }} />
                 <span className="min-w-0 flex-1 truncate">{v.name}</span>
                 <span className="tabular-nums">{v.cost}</span>
@@ -183,7 +187,7 @@ export function CostGraph({
       </div>
       <ul className={cn(typeScale.caption, "flex flex-wrap gap-x-4 gap-y-1")} aria-label="Legend">
         {lines.map((l) => (
-          <li key={l.name} className="flex items-center gap-1.5">
+          <li key={l.id} className="flex items-center gap-1.5">
             <span className="h-0.5 w-4 shrink-0" style={{ background: l.color }} />
             {l.name}
           </li>
