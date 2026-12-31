@@ -7,6 +7,11 @@ MAX_QUEUED=
 job=$PWD
 project=$root/projects/$PROJECT
 container="open-runner-$ID"
+# Private mode of the same bundled script, invoked only by the bounded asynchronous watcher.
+if [ "${2:-}" = disk-sample ]; then
+    disk_snapshot "$3"
+    exit $?
+fi
 
 set_state() { printf '%s\n' "$1" > state.new && mv state.new state; }
 note() { printf 'open-runner: %s\n' "$1" >> log; }
@@ -17,9 +22,40 @@ drop_work() {
     grep -qx 'KEEP_WORK=1' meta || [ ! -d work ] || wipe "$job/work"
 }
 
-finish() { # state, exit code
-    rm -f env
+# Normal cleanup retains the existing ownership/cache policy. If Docker cannot confirm
+# removal, leave the mounted work/cache alone; a later healthy sweep can reclaim it.
+finalize_cleanup() {
+    limit=$1
+    removed=$(docker_bounded 8 rm -f "$container" 2>&1)
+    rc=$?
+    if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && case "$removed" in *"No such container"*) true;; *) false;; esac; }; then
+        note "Docker did not confirm container cleanup; work/cache cleanup deferred"
+        return 1
+    fi
+    # Confirmed absent: no mounted work/cache is at risk from deferred cleanup.
+    rm -f .cleanup-pending
+    if [ "$(id -u)" -ne 0 ]; then
+        mkdir -p "$project/cache"
+        if ! docker_bounded 20 run --rm --network none --user 0 --entrypoint chown -v "$PWD/work:/work" -v "$project/cache:/cache" "$IMAGE" \
+            -R "$(id -u):$(id -g)" /work /cache >/dev/null 2>&1; then
+            note "could not take ownership of the files the job wrote; work/cache cleanup deferred"
+            return 1
+        fi
+    fi
     drop_work
+    (flock 8; drop_build "$PROJECT" "$job") 8> "$project/lock"
+    (flock 8; make_room "$PROJECT" "$limit" "$job" caches | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
+}
+case ${2:-} in
+    finalize-cleanup) finalize_cleanup "$3"; exit $? ;;
+    drop-work) drop_work; exit $? ;;
+esac
+
+finish() { # state, exit code, optional cleanup-already-attempted
+    rm -f env
+    if [ "${3:-}" != cleanup-attempted ]; then
+        run_cleanup_bounded 15 drop-work || note "work cleanup deferred after its deadline"
+    fi
     date +%s > ended
     printf '%s\n' "$2" > exit
     set_state "$1"
@@ -29,12 +65,12 @@ finish() { # state, exit code
 
 # CPU time and the most memory of the job's container, from its cgroup, into the file "usage": "microseconds bytes".
 # The cgroup goes when the container ends, so it is read for as long as it runs: the last 0.2 seconds may be missing.
-# Where the cgroup can't be read there is no file, and the cost is an estimate.
+# Where the cgroup can't be read there is no file, and the cost is unknown.
 measure() { # pid of the docker client
     cgroup= usec= peak=0
     while kill -0 "$1" 2>/dev/null; do
         if [ -z "$cgroup" ]; then
-            found=$(docker inspect -f '{{.State.Pid}} {{.Id}}' "$container" 2>/dev/null)
+            found=$(docker_bounded 5 inspect -f '{{.State.Pid}} {{.Id}}' "$container" 2>/dev/null)
             path=$(sed -n 's/^0:://p' "/proc/${found%% *}/cgroup" 2>/dev/null)
             # Only a cgroup that is named after this container: never one of something else.
             case $path in *"${found##* }"*) [ -z "$found" ] || cgroup=/sys/fs/cgroup$path ;; esac
@@ -46,7 +82,7 @@ measure() { # pid of the docker client
             bytes=
             read -r bytes 2>/dev/null < "$cgroup/memory.peak" || read -r bytes 2>/dev/null < "$cgroup/memory.current"
             [ "${bytes:-0}" -le "$peak" ] || peak=$bytes
-            [ -z "$usec" ] || echo "$usec $peak" > usage
+            [ -z "$usec" ] || { echo "$usec $peak" > usage.new && mv usage.new usage; }
         fi
         sleep 0.2
     done
@@ -105,7 +141,7 @@ echo "$$ $boot" > pid
 [ -n "$MAX_QUEUED" ] && [ "${2:-}" != worker ] || set_state queued
 
 # Finished jobs are kept for 7 days.
-find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do wipe "${f%/exit}"; done
+find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do [ -f "${f%/exit}/.cleanup-pending" ] || wipe "${f%/exit}"; done
 # The work folders of jobs that could not drop theirs (cut off, or sent by an older open-runner) go here.
 sweep_work
 
@@ -177,53 +213,22 @@ sh ./run.sh >> log 2>&1 &
 client=$!
 measure "$client" &
 meter=$!
-checked=$started
-pause=5
-result=
-while kill -0 "$client" 2>/dev/null; do
-    now=$(date +%s)
-    if [ -f cancel ]; then
-        result=cancelled
-    elif [ $((now - started)) -ge "$TIMEOUT" ]; then
-        result=timeout
-        note "stopped: it ran longer than its limit of $TIMEOUT seconds"
-    elif [ $((now - checked)) -ge "$pause" ]; then
-        layer=$(docker inspect -s -f '{{.SizeRw}}' "$container" 2>/dev/null)
-        mb=$(($(du -sm . 2>/dev/null | cut -f1) + ${layer:-0} / 1048576))
-        all=$(($(project_mb "$PROJECT") + ${layer:-0} / 1048576))
-        if [ "$mb" -gt "$DISK_MB" ]; then
-            result=disk-full
-            note "stopped: it uses $mb MB of disk, its limit is $DISK_MB MB"
-        elif [ "$all" -gt "$limit" ]; then
-            # Ended jobs can still go. The caches can't: this job is using them.
-            (flock 8; make_room "$PROJECT" "$limit" "$job" keep | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
-            all=$(($(project_mb "$PROJECT") + ${layer:-0} / 1048576))
-            if [ "$all" -gt "$limit" ]; then
-                result=disk-full
-                # Which limit it was: the project's, not the job's own --disk.
-                echo "repo:$limit" > why
-                note "stopped: $PROJECT uses $all MB of disk with its caches, its limit is $limit MB (see 'open-runner repo set')"
-            fi
-        fi
-        # Measuring a big folder takes a while: never spend more than a tenth of the time on it.
-        checked=$(date +%s)
-        pause=$(((checked - now) * 10))
-        [ "$pause" -ge 5 ] || pause=5
-    fi
-    if [ -n "$result" ]; then
-        docker kill "$container" >/dev/null 2>&1 || kill "$client" 2>/dev/null
-        break
-    fi
-    sleep 1
-done
+watch_job
+# watch_job returns only after the actual attached client is gone, never on a disk timeout.
 wait "$client"
 code=$?
-wait "$meter"
+# The meter may itself be waiting on an unresponsive Docker daemon; do not let an optional
+# measurement delay the actual result. Its Docker inspection has its own short deadline.
+if kill -0 "$meter" 2>/dev/null; then
+    kill "$meter" 2>/dev/null || :
+else
+    wait "$meter" || :
+fi
 
 if [ -z "$result" ]; then
     if [ "$code" -eq 0 ]; then
         result=done
-    elif [ "$(docker inspect -f '{{.State.OOMKilled}}' "$container" 2>/dev/null)" = true ]; then
+    elif [ "$(docker_bounded 5 inspect -f '{{.State.OOMKilled}}' "$container" 2>/dev/null)" = true ]; then
         result=out-of-memory
         if [ -n "$ceiling_mb" ]; then
             note "ran out of memory: it had $MEM_MB MB set aside (--mem) and may use up to $ceiling_mb MB while the machine has them free, and they ran out"
@@ -241,18 +246,13 @@ fi
 while IFS= read -r out; do
     to=$(dirname "results/$out")
     # -L: a result that is a link must not stay one, as what it points to goes with the work folder.
-    mkdir -p "$to" && docker cp -q -L "$container:/work/$out" "$to/" 2>/dev/null
+    if ! { mkdir -p "$to" && docker_bounded 120 cp -q -L "$container:/work/$out" "$to/" 2>/dev/null; }; then
+        note "could not retrieve declared result $out (Docker copy failed or timed out)"
+        if [ "$result" = done ]; then result=failed; code=125; fi
+    fi
 done < outs
-docker rm -f "$container" >/dev/null 2>&1
-
-# The container writes as root: hand the files back, so that they can be fetched, measured and deleted.
-if [ "$(id -u)" -ne 0 ]; then
-    mkdir -p "$project/cache"
-    docker run --rm --network none --user 0 --entrypoint chown -v "$PWD/work:/work" -v "$project/cache:/cache" "$IMAGE" \
-        -R "$(id -u):$(id -g)" /work /cache >/dev/null 2>&1 || note "could not take ownership of the files the job wrote"
-fi
-# Before making room, so that the caches don't go for the sake of files that go anyway.
-drop_work
-(flock 8; drop_build "$PROJECT" "$job") 8> "$project/lock"
-(flock 8; make_room "$PROJECT" "$limit" "$job" caches | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
-finish "$result" "$code"
+# Artifact collection and actual exit are already resolved. Do not indefinitely wait on
+# optional container removal/chown/cache/disk cleanup before recording the terminal state.
+touch .cleanup-pending
+run_cleanup_bounded 30 finalize-cleanup "$limit" || note "teardown cleanup deferred after failure or deadline"
+finish "$result" "$code" cleanup-attempted

@@ -177,6 +177,12 @@ results of its jobs. When a job starts and more than 80 % is in use, Open Runner
 jobs go, then the caches, then the logs and results of ended jobs, oldest first. While a job runs only leftovers of other
 jobs go, and if it still doesn't fit, the job is stopped as `disk-full`.
 
+Disk accounting runs in an independent bounded probe, so an unresponsive Docker daemon or file walk
+can't indefinitely hide an exited job. Incomplete readings are unknown, not zero. A running job
+without verified disk usage for 60 seconds is stopped fail-closed; if Docker does not confirm the
+stop, its reservation stays until the attached job actually exits. Optional teardown has a bounded
+deadline; failed cleanup is logged and left for a later safe sweep.
+
 A folder you send has a limit too, under the folder's name: 100 GB until you change it with `repo set`.
 
 The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An

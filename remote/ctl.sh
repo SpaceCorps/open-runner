@@ -392,7 +392,7 @@ case $cmd in
         printf '%s\t%s\n' "$url" "$up" ;;
     check)
         ok=0
-        for t in docker flock setsid tar tail awk du; do command -v $t >/dev/null || { echo "missing: $t"; ok=1; }; done
+        for t in docker flock setsid tar tail awk du timeout; do command -v $t >/dev/null || { echo "missing: $t"; ok=1; }; done
         docker info >/dev/null 2>&1 || { echo "docker does not answer for user $(id -un)"; ok=1; }
         echo "$(nproc) CPU threads, $(awk '/^MemTotal/ { print int($2 / 1048576) }' /proc/meminfo) GB of memory, $(df -Ph "$root" | awk 'NR == 2 { print $4 }') of disk free"
         exit $ok ;;

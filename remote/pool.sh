@@ -30,7 +30,7 @@ probe='
 '
 probe_worker() {
     timeout 8 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=4 -- "$1" \
-        "for tool in flock setsid tar tail awk du; do command -v \"\$tool\" >/dev/null || exit 1; done
+        "for tool in flock setsid tar tail awk du timeout; do command -v \"\$tool\" >/dev/null || exit 1; done
          docker info >/dev/null 2>&1 || exit 1
          PROBE_CPU=1; $probe" </dev/null | awk '
         NF >= 5 && $1 ~ /^[a-z0-9._-]+$/ && $2 ~ /^[a-zA-Z0-9._-]+$/ &&
