@@ -65,8 +65,8 @@ ok "too much memory is named" "$(grep -c 'open-runner: out-of-memory' oom.log)" 
 "$run" run "${small[@]}" --cache keep -- 'echo kept > keep/f' 2>/dev/null
 ok "cache is kept" "$("$run" run "${small[@]}" --cache keep -- 'cat keep/f' 2>/dev/null)" kept
 
-"$run" run "${small[@]}" --cache target -- 'echo built > target/f' 2>/dev/null
-ok "build output is not kept" "$("$run" run "${small[@]}" --cache target -- 'ls target | wc -l' 2>/dev/null)" 0
+"$run" run "${small[@]}" --cache target --env OPEN_RUNNER_KEEP_BUILD=0 -- 'echo built > target/f' 2>/dev/null
+ok "explicitly discard build output" "$("$run" run "${small[@]}" --cache target -- 'ls target | wc -l' 2>/dev/null)" 0
 "$run" run "${small[@]}" --cache target --env OPEN_RUNNER_KEEP_BUILD=1 -- 'echo built > target/f' 2>/dev/null
 ok "unless the job asks" "$("$run" run "${small[@]}" --cache target --env OPEN_RUNNER_KEEP_BUILD=1 -- 'cat target/f' 2>/dev/null)" built
 "$run" run "${small[@]}" --cache keep --out keep/f -- true 2>/dev/null; ok "a result inside a cache" "$(cat open-runner-out/*/keep/f)" kept
@@ -137,7 +137,7 @@ of=e2e-owner--wt
 "$run" repo remove $of >/dev/null 2>&1
 in_folder() { (cd "$1" && shift && "$run" run "$@"); }
 builds() { on_box 'ls -d "$HOME/.open-runner/projects/'$of'/cache"/folder-* 2>/dev/null | wc -l'; }
-shared=(--cache target --cache /usr/local/cargo/registry --cache /usr/local/rustup)
+shared=(--cache target --cache /usr/local/cargo/registry --cache /usr/local/rustup -e OPEN_RUNNER_KEEP_BUILD=0)
 a=$(in_folder "$repo" -d "${small[@]}" "${shared[@]}" -- \
     'touch target/a /usr/local/rustup/a /usr/local/cargo/registry/a; flock /usr/local/cargo/.package-cache sleep 20' 2>/dev/null)
 until_state "$a" running; sleep 3
@@ -146,10 +146,10 @@ seen=$(in_folder "$tmp/piece" "${small[@]}" "${shared[@]}" -- 'echo "[$(ls targe
 ok "worktrees: build output and toolchain apart, downloads and cargo's lock shared" "$seen" "[][][a]
 locked"
 ok "worktrees: one entry for both" "$("$run" list --json | jq -r --arg p $of '[.[] | select(.project == $p)] | length')" 2
-ok "worktrees: build output goes with its folder's last job" "$(builds)" 1
+ok "worktrees: discarded build output goes with its folder's last job" "$(builds)" 1
 until_state "$a" done; ok "and none is left" "$(builds)" 0
 ok "a toolchain folder is used again" "$(in_folder "$tmp/piece" "${small[@]}" "${shared[@]}" -- 'ls /usr/local/rustup' 2>/dev/null)" a
-# Any other cache inside the sent folder is that folder's own too, and unlike build output it stays.
+# Any other cache inside the sent folder is that folder's own too. With room on the disk, it and build output stay.
 made=(--cache dist --cache target --out dist/app)
 a=$(in_folder "$repo" -d "${small[@]}" "${made[@]}" -- 'echo repo > dist/app; touch target/x; sleep 10' 2>/dev/null)
 until_state "$a" running; sleep 2
@@ -158,12 +158,21 @@ until_state "$a" done; until_state "$b" done
 "$run" fetch "$a" dist/app 2>/dev/null; "$run" fetch "$b" dist/app 2>/dev/null
 ok "worktrees: each gets its own result back" "$(cat "open-runner-out/$a/dist/app") $(cat "open-runner-out/$b/dist/app")" "repo piece"
 left='echo "$(cat dist/app) $(ls target | wc -l)"'
-ok "worktrees: other caches stay, apart" "$(in_folder "$repo" "${small[@]}" --cache dist --cache target -- "$left" 2>/dev/null), $(in_folder "$tmp/piece" "${small[@]}" --cache dist --cache target -- "$left" 2>/dev/null)" "repo 0, piece 0"
+ok "worktrees: caches and build output stay warm, apart" "$(in_folder "$repo" "${small[@]}" --cache dist --cache target -- "$left" 2>/dev/null), $(in_folder "$tmp/piece" "${small[@]}" --cache dist --cache target -- "$left" 2>/dev/null)" "repo 1, piece 0"
+in_folder "$tmp/piece" "${small[@]}" --cache target -e OPEN_RUNNER_KEEP_BUILD=0 -- true 2>/dev/null
+ok "worktrees: discarding one's build output leaves the other's" "$(in_folder "$repo" "${small[@]}" --cache target -- 'ls target' 2>/dev/null)" x
 "$run" repo set $of --disk 300M
 big='head -c 180M /dev/zero > big; sleep 15'
 a=$(in_folder "$repo" -d "${small[@]}" -- "$big" 2>/dev/null); b=$(in_folder "$tmp/piece" -d "${small[@]}" -- "$big" 2>/dev/null)
 until_state "$a" done; until_state "$b" done
 ok "jobs of one repository don't stop each other at its limit" "$(state "$a") $(state "$b")" "done done"
+# The warm output of a worktree that is gone makes way when the limit is reached, also while a job runs.
+warm() { on_box 'find "$HOME/.open-runner/projects/'$of'/cache" -name warm | wc -l'; }
+in_folder "$tmp/piece" "${small[@]}" --cache target -- 'head -c 180M /dev/zero > target/warm' 2>/dev/null
+ok "a worktree's build output stays warm" "$(warm)" 1
+git -C "$repo" worktree remove --force "$tmp/piece"
+a=$(in_folder "$repo" -d "${small[@]}" --cache target -- "$big" 2>/dev/null); until_state "$a" done
+ok "a deleted worktree's build output is reclaimed at the limit" "$(state "$a") $(warm)" "done 0"
 has() { "$run" repo list | awk -v n="$1" '$1 == n' | wc -l; }
 ok "a folder has an entry" "$(has my-project)" 1
 "$run" clean >/dev/null

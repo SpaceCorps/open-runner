@@ -405,6 +405,8 @@ pub struct Worker {
     pub disk_free_mb: u64,
     pub jobs_mb: u64,
     pub jobs_cpu: f64,
+    pub cpu_busy_1m: Option<f64>,
+    pub cpu_window_s: Option<f64>,
 }
 
 impl Worker {
@@ -420,6 +422,14 @@ impl Worker {
             disk_free_mb: f.next()?.parse().ok()?,
             jobs_mb: 0,
             jobs_cpu: 0.0,
+            cpu_busy_1m: f
+                .next()
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0),
+            cpu_window_s: f
+                .next()
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| (1.0..=60.01).contains(v)),
         })
     }
 }
@@ -432,8 +442,11 @@ pub struct Machine {
     pub now: u64,
     pub threads: u64,
     pub load: f64,
-    /// Threads that compute right now; not known for an older box.
+    /// Legacy instantaneous reading, only supplied by an older box.
     pub cpu_busy: Option<f64>,
+    /// Mean busy threads over up to the last minute, with its actual observed duration.
+    pub cpu_busy_1m: Option<f64>,
+    pub cpu_window_s: Option<f64>,
     /// Percent of the time in which everything waited for the disk.
     pub disk_wait: u64,
     pub mem_mb: u64,
@@ -475,6 +488,8 @@ fn parse_overview(text: &str) -> Overview {
             "threads" => m.threads = n,
             "load" => m.load = value.parse().unwrap_or(0.0),
             "cpu_busy" => m.cpu_busy = value.parse().ok(),
+            "cpu_busy_1m" => m.cpu_busy_1m = value.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0),
+            "cpu_window_s" => m.cpu_window_s = value.parse::<f64>().ok().filter(|v| (1.0..=60.01).contains(v)),
             "disk_wait" => m.disk_wait = value.parse().unwrap_or(0),
             "mem_mb" => m.mem_mb = n,
             "mem_free_mb" => m.mem_free_mb = n,
@@ -485,7 +500,23 @@ fn parse_overview(text: &str) -> Overview {
             _ => {}
         }
     }
+    if m.cpu_busy_1m.is_none() || m.cpu_window_s.is_none() || m.cpu_busy_1m.is_some_and(|v| v > m.threads as f64) {
+        m.cpu_busy_1m = None;
+        m.cpu_window_s = None;
+    }
     for w in &mut m.workers {
+        if w.name == "local" {
+            w.cpu_busy_1m = m.cpu_busy_1m;
+            w.cpu_window_s = m.cpu_window_s;
+        }
+        if !w.online
+            || w.cpu_busy_1m.is_none()
+            || w.cpu_window_s.is_none()
+            || w.cpu_busy_1m.is_some_and(|v| v > w.threads as f64)
+        {
+            w.cpu_busy_1m = None;
+            w.cpu_window_s = None;
+        }
         for j in jobs
             .iter()
             .filter(|j| j.state == "running" && j.worker.as_deref().unwrap_or("local") == w.name)
@@ -628,6 +659,23 @@ fn env_file<'a>(vars: impl Iterator<Item = &'a String>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rolling_cpu_status_is_optional_and_not_load_or_reservations() {
+        let o = parse_overview(
+            "name box\nthreads 32\nload 80\ncpu_busy_1m 16.25\ncpu_window_s 60\nworker local online linux x86_64 32 1024 4096\nworker other online linux x86_64 8 1024 4096 3.125 20\nworker missing online linux x86_64 4 1024 4096\nworker stale offline linux x86_64 4 1024 4096 3 60\n\n",
+        );
+        assert_eq!(o.machine.cpu_busy_1m, Some(16.25));
+        assert_eq!(o.machine.cpu_window_s, Some(60.0));
+        assert_eq!(o.machine.workers[0].cpu_busy_1m, Some(16.25));
+        assert_eq!(o.machine.workers[1].cpu_busy_1m, Some(3.125));
+        assert_eq!(o.machine.workers[1].cpu_window_s, Some(20.0));
+        assert_eq!(o.machine.workers[2].cpu_busy_1m, None);
+        assert_eq!(o.machine.workers[3].cpu_busy_1m, None);
+        let older = parse_overview("threads 32\nload 80\ncpu_busy 6.1\n\n");
+        assert_eq!(older.machine.cpu_busy, Some(6.1));
+        assert_eq!(older.machine.cpu_busy_1m, None);
+    }
 
     #[test]
     fn results_must_be_inside_the_folder() {

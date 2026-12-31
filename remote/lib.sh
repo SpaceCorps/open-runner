@@ -174,29 +174,48 @@ building() {
     )
 }
 
-# Deletes what project $1's jobs built (target and node_modules), as job $2 ends: build output is big. A folder's own
-# goes once no other job of that folder runs, unless its last job was sent with --env OPEN_RUNNER_KEEP_BUILD=1; its
-# other caches stay. What jobs share (sent from the web
-# page, or on a repository of the box) goes once no job of the project runs, as do crate downloads where the package
-# cache has them. Other caches stay.
+# Whether the disk has room for warm build output. Fail closed with unknown space; protect both an absolute 10 GiB and
+# 10% free.
+room_left() { df -Pm "$root" | awk 'NR==2 { ok=($2>0 && $4>=10240 && $4/$2>=0.10) } END { exit !ok }'; }
+
+# Retain warm build output by default when the disk has room. The per-project cleanup still
+# enforces its normal budget immediately afterwards. Explicit 0/1 retain old operator control.
+keep_build_cache() {
+    if grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$1/env" 2>/dev/null; then return 0; fi
+    if grep -qx 'OPEN_RUNNER_KEEP_BUILD=0' "$1/env" 2>/dev/null; then return 1; fi
+    room_left
+}
+
+# As job $2 of project $1 ends: when storage is constrained or explicitly requested, delete build output (target and
+# node_modules). A folder's own goes only once no job of that folder still builds. A full disk takes that of every such
+# folder, but not of one whose last job was sent with OPEN_RUNNER_KEEP_BUILD=1; with room, =0 takes only the job's own.
+# What jobs share (sent from the web page, or on a repository of the box) goes once no job of the project runs, as do
+# crate downloads where the package cache has them. Other caches stay.
 drop_build() {
     # Its command is over: of two jobs that end together, the second one deletes.
     : > "$2/built"
-    keep=
-    ! grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null || keep=1
     mine=$(build_of "$2")
     if [ -n "$mine" ] && [ -d "$root/projects/$1/cache/$mine" ]; then
-        if [ -n "$keep" ]; then : > "$root/projects/$1/cache/$mine/keep"; else rm -f "$root/projects/$1/cache/$mine/keep"; fi
+        # When it was last used: make_room takes the oldest first.
+        touch "$root/projects/$1/cache/$mine"
+        if grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null; then
+            : > "$root/projects/$1/cache/$mine/keep"
+        else
+            rm -f "$root/projects/$1/cache/$mine/keep"
+        fi
     fi
+    ! keep_build_cache "$2" || return 0
+    room=
+    ! room_left || room=1
     for c in "$root/projects/$1/cache"/folder-*; do
         [ -d "$c" ] && [ ! -L "$c" ] && [ ! -f "$c/keep" ] || continue
+        [ -z "$room" ] || [ "${c##*/}" = "$mine" ] || continue
         ! building "$1" "$2" "${c##*/}" || continue
         for b in "$c"/target-* "$c"/*_target-* "$c"/*_node_modules-*; do
             [ ! -d "$b" ] || [ -L "$b" ] || wipe "$b"
         done
-        rmdir "$c" 2>/dev/null # only once nothing is left in it
+        rmdir "$c" 2>/dev/null || : # only once nothing is left in it
     done
-    [ -z "$keep" ] || return 0
     ! busy "$1" "$2" || return 0
     for c in "$root/projects/$1/cache"/*; do
         [ -d "$c" ] && [ ! -L "$c" ] || continue
@@ -208,12 +227,25 @@ drop_build() {
 }
 
 # Brings project $1 down to $2 MB as far as it can. What goes first is what is missed least: the folders of ended jobs,
-# then the caches (unless job $3 is not the only one running), then the logs and results of ended jobs. Says what it did.
+# then the caches of folders that no running job builds in, longest unused first (a deleted worktree's among them; never
+# job $3's own), then all caches (unless job $3 is not the only one running), then the logs and results of ended jobs.
+# Says what it did.
 make_room() {
     now_mb=$(kept_mb "$1" "$3")
     [ "$now_mb" -gt "$2" ] || return 0
     before_mb=$now_mb
-    for what in work caches jobs; do
+    for what in work idle caches jobs; do
+        if [ $what = idle ]; then
+            for f in $(ls -1tr "$root/projects/$1/cache" 2>/dev/null | grep '^folder-'); do
+                c=$root/projects/$1/cache/$f
+                [ "$f" != "$(build_of "$3")" ] && [ -d "$c" ] && [ ! -L "$c" ] && ! building "$1" "$3" "$f" || continue
+                wipe "$c"
+                now_mb=$(kept_mb "$1" "$3")
+                [ "$now_mb" -gt "$2" ] || break
+            done
+            [ "$now_mb" -gt "$2" ] || break
+            continue
+        fi
         if [ $what = caches ]; then
             [ -d "$root/projects/$1/cache" ] && [ "$4" = caches ] && ! busy "$1" "$3" || continue
             wipe "$root/projects/$1/cache"

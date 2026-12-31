@@ -41,6 +41,8 @@ export interface Worker {
   disk_free_mb: number;
   jobs_mb: number;
   jobs_cpu: number;
+  cpu_busy_1m?: number | null;
+  cpu_window_s?: number | null;
 }
 
 export interface Box {
@@ -50,6 +52,8 @@ export interface Box {
   now: number;
   load: number;
   cpu_busy?: number | null;
+  cpu_busy_1m?: number | null;
+  cpu_window_s?: number | null;
   disk_wait?: number;
   threads: number;
   mem_mb: number;
@@ -168,6 +172,8 @@ export interface Costs {
   default: Prices;
   /** GitHub's list price for its standard runner. */
   github: Prices;
+  /** Optional for an older server. */
+  pricing_model_version?: number;
 }
 
 /** There is no session, or it has ended. */
