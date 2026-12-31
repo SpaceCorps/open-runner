@@ -315,7 +315,8 @@ case $cmd in
                 lost) docker rm -f "open-runner-${d##*/}" >/dev/null 2>&1; wipe "$d" && echo "removed ${d##*/}" ;;
                 *) wipe "$d" && echo "removed ${d##*/}" ;;
             esac
-        done ;;
+        done
+        sweep_projects ;;
     repo-add) # name, url, limit
         name=$1
         command -v git >/dev/null || { echo "open-runner: the box has no git" >&2; exit 5; }

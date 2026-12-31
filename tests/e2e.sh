@@ -127,6 +127,40 @@ app -- 'echo x > keep/x' 2>/dev/null; "$run" repo clean e2e-app >/dev/null; ok "
 "$run" repo remove e2e-app >/dev/null; ok "a repository is removed" "$("$run" repo list | grep -c e2e-app)" 0
 on_box "rm -rf '$src'"
 
+# Folders of one GitHub repository share an entry on the box, and jobs from them run at once without getting in each
+# other's way.
+repo=$tmp/checkout
+mkdir "$repo" && git -C "$repo" init -q -b main && git -C "$repo" remote add origin https://github.com/e2e-owner/wt.git
+git -C "$repo" -c user.name=e2e -c user.email=e2e@example.com -c commit.gpgsign=false commit -q --allow-empty -m 1
+git -C "$repo" worktree add -q "$tmp/piece" 2>/dev/null
+of=e2e-owner--wt
+"$run" repo remove $of >/dev/null 2>&1
+in_folder() { (cd "$1" && shift && "$run" run "$@"); }
+builds() { on_box 'ls -d "$HOME/.open-runner/projects/'$of'/cache"/folder-* 2>/dev/null | wc -l'; }
+shared=(--cache target --cache /usr/local/cargo/registry --cache /usr/local/rustup)
+a=$(in_folder "$repo" -d "${small[@]}" "${shared[@]}" -- \
+    'touch target/a /usr/local/rustup/a /usr/local/cargo/registry/a; flock /usr/local/cargo/.package-cache sleep 20' 2>/dev/null)
+until_state "$a" running; sleep 3
+seen=$(in_folder "$tmp/piece" "${small[@]}" "${shared[@]}" -- 'echo "[$(ls target)][$(ls /usr/local/rustup)][$(ls /usr/local/cargo/registry)]"
+    flock -n /usr/local/cargo/.package-cache true || echo locked' 2>/dev/null)
+ok "worktrees: build output and toolchain apart, downloads and cargo's lock shared" "$seen" "[][][a]
+locked"
+ok "worktrees: one entry for both" "$("$run" list --json | jq -r --arg p $of '[.[] | select(.project == $p)] | length')" 2
+ok "worktrees: build output goes with its folder's last job" "$(builds)" 1
+until_state "$a" done; ok "and none is left" "$(builds)" 0
+ok "a toolchain folder is used again" "$(in_folder "$tmp/piece" "${small[@]}" "${shared[@]}" -- 'ls /usr/local/rustup' 2>/dev/null)" a
+"$run" repo set $of --disk 300M
+big='head -c 180M /dev/zero > big; sleep 15'
+a=$(in_folder "$repo" -d "${small[@]}" -- "$big" 2>/dev/null); b=$(in_folder "$tmp/piece" -d "${small[@]}" -- "$big" 2>/dev/null)
+until_state "$a" done; until_state "$b" done
+ok "jobs of one repository don't stop each other at its limit" "$(state "$a") $(state "$b")" "done done"
+has() { "$run" repo list | awk -v n="$1" '$1 == n' | wc -l; }
+ok "a folder has an entry" "$(has my-project)" 1
+"$run" clean >/dev/null
+ok "without jobs it goes, with its caches" "$(has my-project) $(on_box 'ls -d "$HOME/.open-runner/projects/my-project" 2>/dev/null')" "0 "
+ok "one with a limit set stays" "$(has $of)" 1
+"$run" repo remove $of >/dev/null
+
 # The web page's calls
 at=http://127.0.0.1:7979
 "$run" web --listen 127.0.0.1:7979 >/dev/null 2>&1; ok "web: it doesn't start without a login" $? 125

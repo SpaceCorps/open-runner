@@ -69,6 +69,35 @@ soften() {
     sed "/^exec 'docker' 'run' /s/'--memory=[0-9]*m' '--memory-swap=[0-9]*m'/$flags/" run.sh > run.new && mv run.new run.sh
 }
 
+# What jobs of one project share must stand being used by several at once. Called with the project's lock held.
+share_caches() {
+    # cargo locks its downloads with these two files, which lie beside the folders that are shared: shared as well,
+    # or jobs would unpack the same crate at once.
+    if grep -qE '^usr_local_cargo_(registry|git)-' caches; then
+        flags=
+        for f in .package-cache .package-cache-mutate; do
+            : >> "$project/cache/$f"
+            flags="$flags -v \"\$project/cache/$f:/usr/local/cargo/$f\""
+        done
+        sed "/^exec 'docker' 'run' /s|'--init'|'--init' $flags|" run.sh > run.new && mv run.new run.sh
+    fi
+    # rustup has no lock: two installs into one folder can break it. Each job that runs has a toolchain folder to
+    # itself, and there are as many as jobs have run at once.
+    grep -q 'rustup-' caches || return 0
+    n=0
+    taken=$(others "$PROJECT" "$job" | while IFS= read -r d; do cat "$d/slot" 2>/dev/null; done)
+    while printf '%s\n' "$taken" | grep -qx "$n"; do n=$((n + 1)); done
+    echo "$n" > slot
+    [ "$n" -gt 0 ] || return 0
+    while IFS= read -r c; do
+        case $c in
+            *rustup-*)
+                mkdir -p "$project/cache/$c.$n"
+                sed "/^exec 'docker' 'run' /s|/cache/$c\"|/cache/$c.$n\"|" run.sh > run.new && mv run.new run.sh ;;
+        esac
+    done < caches
+}
+
 # Packages come from the shared cache when one is set and answers as the job starts, and from the public registries as
 # before when not. Lock files stay the same either way. cargo gets a config file above /work, which a project's own
 # settings win over; pnpm a variable that npm does not read, and npm's only in a folder that pnpm locked. Say no for a
@@ -108,6 +137,7 @@ echo "$$ $boot" > pid
 find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do wipe "${f%/exit}"; done
 # The work folders of jobs that could not drop theirs (cut off, or sent by an older open-runner) go here.
 sweep_work
+sweep_projects
 
 if [ "${2:-}" = worker ]; then
     # The coordinator already reserved the resources and supplied a checkout.
@@ -149,7 +179,9 @@ limit=$(limit_mb "$PROJECT")
     make_room "$PROJECT" $((limit * 8 / 10)) "$job" caches | sed 's/^/open-runner: /' >> log
     # The folders for the caches, made by us and not by Docker, so that they are ours.
     [ ! -s address ] || exit 0
+    mkdir -p "$project/cache"
     while IFS= read -r c; do mkdir -p "$project/cache/$c"; done < caches
+    share_caches
 ) 8> "$project/lock"
 
 if [ -n "$COMMIT" ]; then
@@ -190,14 +222,14 @@ while kill -0 "$client" 2>/dev/null; do
     elif [ $((now - checked)) -ge "$pause" ]; then
         layer=$(docker inspect -s -f '{{.SizeRw}}' "$container" 2>/dev/null)
         mb=$(($(du -sm . 2>/dev/null | cut -f1) + ${layer:-0} / 1048576))
-        all=$(($(project_mb "$PROJECT") + ${layer:-0} / 1048576))
+        all=$(($(kept_mb "$PROJECT" "$job") + ${layer:-0} / 1048576))
         if [ "$mb" -gt "$DISK_MB" ]; then
             result=disk-full
             note "stopped: it uses $mb MB of disk, its limit is $DISK_MB MB"
         elif [ "$all" -gt "$limit" ]; then
             # Ended jobs can still go. The caches can't: this job is using them.
             (flock 8; make_room "$PROJECT" "$limit" "$job" keep | sed 's/^/open-runner: /' >> log) 8> "$project/lock"
-            all=$(($(project_mb "$PROJECT") + ${layer:-0} / 1048576))
+            all=$(($(kept_mb "$PROJECT" "$job") + ${layer:-0} / 1048576))
             if [ "$all" -gt "$limit" ]; then
                 result=disk-full
                 # Which limit it was: the project's, not the job's own --disk.

@@ -172,7 +172,15 @@ results of its jobs. When a job starts and more than 80 % is in use, Open Runner
 jobs go, then the caches, then the logs and results of ended jobs, oldest first. While a job runs only leftovers of other
 jobs go, and if it still doesn't fit, the job is stopped as `disk-full`.
 
-A folder you send has a limit too, under the folder's name: 100 GB until you change it with `repo set`.
+A folder you send belongs to its GitHub repository (of the remote `origin`, or the first one on GitHub), also from a
+subfolder or a linked worktree: all of them share one entry `owner--name`, with its limit and its download caches. A
+folder whose repository is not known, and a folder picked on the web page, goes by the folder's name. Either has a limit
+of 100 GB until you change it with `repo set`. While several jobs of one repository run, each is checked against the
+limit with what is kept and what it uses itself, not with the other running jobs' files, so together they can use more.
+A repository added with `repo add` keeps its own entry, under the name it was given.
+
+An entry that was not added with `repo add` and has no limit set disappears, caches included, once its last job is gone
+(7 days after it ended, or with `open-runner clean`), when the next job starts or `clean` runs.
 
 The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An
 address with a token in it is refused. Submodules are fetched, Git LFS files are not.
@@ -180,8 +188,15 @@ address with a token in it is refused. Submodules are fetched, Git LFS files are
 ## Caches
 
 A cache folder is kept between the jobs of its project, with two exceptions, as they fill a disk fast. Build output (a
-cache named `target`) is deleted once no job of the project runs, so the next job compiles anew. Crate downloads are
-deleted too while the shared package cache below is in use. `--env OPEN_RUNNER_KEEP_BUILD=1` keeps both.
+cache named `target`, or `node_modules` in the folder) belongs to the folder the job was sent from, so that jobs of two
+worktrees don't wait for each other; it is deleted once no job of that folder runs, so the next job compiles anew. (Jobs
+from the web page or on an added repository share theirs, deleted once no job of the project runs.) Crate downloads are
+deleted while the shared package cache below is in use, once no job of the project runs.
+`--env OPEN_RUNNER_KEEP_BUILD=1` keeps both.
+
+Other caches are shared by all jobs of the project, also jobs that run at once. For cargo's downloads in
+`/usr/local/cargo` Open Runner shares cargo's lock files too. rustup has no lock, and two installs into one folder can
+break it, so jobs that run at once get a toolchain cache (a folder with `rustup` in its name) each.
 
 ## Metrics to obop
 

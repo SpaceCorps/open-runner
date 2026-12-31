@@ -48,6 +48,29 @@ project_mb() {
     { printf '%s\n' "$root/projects/$1"; jobs_of "$1"; } | tr '\n' '\0' | du -scm --files0-from=- 2>/dev/null | awk 'END { print $1 + 0 }'
 }
 
+# The folder of job $1's own build output among its project's caches, "" when it has none.
+build_of() { sed -n 's|^\(folder-[0-9a-f]*\)/.*|\1|p' "$1/caches" 2>/dev/null | head -n 1; }
+
+# The folders of the jobs of project $1 that run now, other than job $2.
+others() {
+    jobs_of "$1" | while IFS= read -r d; do
+        [ "$d" != "$2" ] && [ "$(cat "$d/state" 2>/dev/null)" = running ] && alive "$d" && echo "$d"
+    done
+}
+
+# What counts against project $1's limit for its job $2: all that is kept, and what $2 uses. The folders and the build
+# output of other jobs that run now are theirs, so that jobs of one repository don't stop each other.
+kept_mb() {
+    mine=$(build_of "$2")
+    all_mb=$(project_mb "$1")
+    theirs_mb=$(others "$1" "$2" | while IFS= read -r d; do
+        printf '%s\n' "$d"
+        f=$(build_of "$d")
+        [ -z "$f" ] || [ "$f" = "$mine" ] || printf '%s\n' "$root/projects/$1/cache/$f"
+    done | tr '\n' '\0' | du -scm --files0-from=- 2>/dev/null | awk 'END { print $1 + 0 }')
+    echo $((all_mb > theirs_mb ? all_mb - theirs_mb : 0))
+}
+
 # The address of a repository of the box, "" for a project of sent folders.
 url_of() { (URL=; [ ! -f "$root/projects/$1/conf" ] || . "$root/projects/$1/conf"; echo "$URL"); }
 
@@ -108,6 +131,22 @@ wipe() {
     rm -rf -- "$1"
 }
 
+# Deletes the projects that have no job left and nothing set: no repository was added and no limit chosen, so they are
+# only what jobs from folders left behind, caches included. A worker's "conf" is sent with each job, so it sets nothing.
+sweep_projects() {
+    used=$(for d in "$root"/jobs/*/; do sed -n "s/^PROJECT=//p" "${d}meta" 2>/dev/null; done | tr -d "'")
+    for p in "$root"/projects/*/; do
+        p=${p%/}
+        [ -d "$p" ] && [ ! -L "$p" ] || continue
+        ! printf '%s\n' "$used" | grep -qxF -- "${p##*/}" || continue
+        (
+            flock -n 8 || exit 0
+            case $root in */.open-runner-worker) ;; *) [ ! -f "$p/conf" ] || exit 0 ;; esac
+            [ ! -e "$p/repo.git" ] && [ -z "$(jobs_of "${p##*/}")" ] && wipe "$p"
+        ) 8> "$p/lock"
+    done
+}
+
 # Deletes the work folders that ended jobs left, unless they were to be kept. Not one that changed in the last ten
 # minutes (someone may be fetching from it), nor one whose container still runs without its supervisor.
 sweep_work() (
@@ -123,20 +162,36 @@ sweep_work() (
 ) 6> "$root/sweep.lock"
 
 # True when a job of project $1 other than $2 runs now.
-busy() {
-    jobs_of "$1" | (
+busy() { [ -n "$(others "$1" "$2")" ]; }
+
+# Whether a job of project $1 other than $2 still builds in the folder $3 of its caches.
+building() {
+    others "$1" "$2" | (
         while IFS= read -r d; do
-            [ "$d" != "$2" ] && [ "$(cat "$d/state" 2>/dev/null)" = running ] && alive "$d" && exit 0
+            [ ! -f "$d/built" ] && [ "$(build_of "$d")" = "$3" ] && exit 0
         done
         exit 1
     )
 }
 
-# Deletes what project $1's jobs built, once no job of it but $2 runs: build output is big, and each project held its own.
-# Crate downloads go too where the package cache has them. Other caches stay, and so does all of it for a job sent with
-# --env OPEN_RUNNER_KEEP_BUILD=1.
+# Deletes what project $1's jobs built, as job $2 ends: build output is big. A folder's own goes once no other job of
+# that folder runs, unless its last job was sent with --env OPEN_RUNNER_KEEP_BUILD=1. What jobs share (sent from the web
+# page, or on a repository of the box) goes once no job of the project runs, as do crate downloads where the package
+# cache has them. Other caches stay.
 drop_build() {
-    ! grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null || return 0
+    # Its command is over: of two jobs that end together, the second one deletes.
+    : > "$2/built"
+    keep=
+    ! grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null || keep=1
+    mine=$(build_of "$2")
+    if [ -n "$mine" ] && [ -d "$root/projects/$1/cache/$mine" ]; then
+        if [ -n "$keep" ]; then : > "$root/projects/$1/cache/$mine/keep"; else rm -f "$root/projects/$1/cache/$mine/keep"; fi
+    fi
+    for c in "$root/projects/$1/cache"/folder-*; do
+        [ -d "$c" ] && [ ! -L "$c" ] && [ ! -f "$c/keep" ] || continue
+        building "$1" "$2" "${c##*/}" || wipe "$c"
+    done
+    [ -z "$keep" ] || return 0
     ! busy "$1" "$2" || return 0
     for c in "$root/projects/$1/cache"/*; do
         [ -d "$c" ] && [ ! -L "$c" ] || continue
@@ -150,14 +205,14 @@ drop_build() {
 # Brings project $1 down to $2 MB as far as it can. What goes first is what is missed least: the folders of ended jobs,
 # then the caches (unless job $3 is not the only one running), then the logs and results of ended jobs. Says what it did.
 make_room() {
-    now_mb=$(project_mb "$1")
+    now_mb=$(kept_mb "$1" "$3")
     [ "$now_mb" -gt "$2" ] || return 0
     before_mb=$now_mb
     for what in work caches jobs; do
         if [ $what = caches ]; then
             [ -d "$root/projects/$1/cache" ] && [ "$4" = caches ] && ! busy "$1" "$3" || continue
             wipe "$root/projects/$1/cache"
-            now_mb=$(project_mb "$1")
+            now_mb=$(kept_mb "$1" "$3")
             [ "$now_mb" -gt "$2" ] || break
             continue
         fi
@@ -165,7 +220,7 @@ make_room() {
         while IFS= read -r d; do
             [ "$d" != "$3" ] && ended "$d" || continue
             if [ $what = work ]; then [ -d "$d/work" ] || continue; wipe "$d/work"; else wipe "$d"; fi
-            now_mb=$(project_mb "$1")
+            now_mb=$(kept_mb "$1" "$3")
             [ "$now_mb" -gt "$2" ] || break
         done < "$root/projects/$1/list"
         [ "$now_mb" -gt "$2" ] || break

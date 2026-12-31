@@ -465,30 +465,30 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
     };
     let cwd = std::env::current_dir()?;
     let (config, project, commit): (Config, String, String);
+    let origin;
     let source = match &args.repo {
         Some(name) => {
             let (found, settings) = repos::resolve(host, name, &args.reference)?;
             config = user.with_project(&settings)?;
             project = name.clone();
             commit = found;
+            // The folder we are in has nothing to do with a job on the box's repository.
+            origin = origin::Origin {
+                sender: jobs::this_computer(),
+                ..Default::default()
+            };
             Source::Commit(&commit)
         }
         None => {
             config = Config::load(&cwd)?;
-            project = jobs::project_name(&cwd.file_name().unwrap_or_default().to_string_lossy());
+            origin = origin::Origin::of_folder(jobs::this_computer(), &cwd);
+            let folder = cwd.file_name().unwrap_or_default().to_string_lossy();
+            project = jobs::folder_project(&origin.repository, &folder);
             Source::Folder(&cwd)
         }
     };
     let mut spec = Spec::new(options, &config)?;
     spec.max_queued = config.max_queued.filter(|_| !args.queue);
-    let origin = match source {
-        Source::Folder(folder) => origin::Origin::of_folder(jobs::this_computer(), folder),
-        // The folder we are in has nothing to do with a job on the box's repository.
-        Source::Commit(_) => origin::Origin {
-            sender: jobs::this_computer(),
-            ..Default::default()
-        },
-    };
     let (id, sent) = jobs::submit(host, &spec, &source, &project, &origin)?;
     match source {
         Source::Commit(c) => eprintln!("open-runner: {id} ({project} at {})", &c[..10]),
