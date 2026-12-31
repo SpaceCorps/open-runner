@@ -15,6 +15,9 @@ use serde_json::json;
 /// The most deliveries in one round: obop takes 600 a minute from a source.
 const ROUND: usize = 300;
 
+/// Version of the published estimate policy/rate schema. Previously sent counters are never repriced.
+pub const PRICE_MODEL_VERSION: u32 = 2;
+
 /// Where to send, and what has been sent. Kept in one file that only its owner can read.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Connection {
@@ -48,7 +51,17 @@ pub struct Price {
 impl Price {
     /// As on the Costs page (web/src/pricing.ts): the CPU time at its price, and at least the job's started minutes.
     pub fn of(self, cpu_seconds: f64, lasted: u64) -> f64 {
-        (cpu_seconds * self.per_minute / self.vcpus / 60.0).max(lasted.div_ceil(60) as f64 * self.per_minute)
+        (cpu_seconds * (self.per_minute / self.vcpus / 60.0)).max(lasted.div_ceil(60) as f64 * self.per_minute)
+    }
+
+    /// Missing, negative or nonfinite measurements are unknown, not zero or estimates.
+    pub fn quote(self, cpu_seconds: Option<f64>, lasted: u64) -> Option<f64> {
+        let cpu = cpu_seconds.filter(|v| v.is_finite() && *v >= 0.0)?;
+        if !self.per_minute.is_finite() || self.per_minute < 0.0 || !self.vcpus.is_finite() || self.vcpus <= 0.0 {
+            return None;
+        }
+        let cost = self.of(cpu, lasted);
+        cost.is_finite().then_some(cost)
     }
 }
 
@@ -57,14 +70,19 @@ impl Price {
 pub fn samples(job: &Job, price: Price) -> Vec<(String, String)> {
     let org = if job.owner.is_empty() { "unknown" } else { job.owner };
     let mut values = vec![("jobs", 1.0)];
-    if let Some(cpu) = job.cpu_seconds {
+    if let Some(cpu) = job.cpu_seconds.filter(|v| v.is_finite() && *v >= 0.0) {
         values.push(("cpu_seconds", cpu));
-        values.push(("cost_usd", price.of(cpu, job.ended.saturating_sub(job.started))));
+        if let Some(cost) = price.quote(Some(cpu), job.ended.saturating_sub(job.started)) {
+            values.push(("cost_usd", cost));
+        }
     }
     values
         .into_iter()
         .map(|(name, value)| {
-            let sample = json!({"kind": "counter", "name": name, "value": value, "tags": {"org": org}});
+            let mut sample = json!({"kind": "counter", "name": name, "value": value, "tags": {"org": org}});
+            if name == "cost_usd" {
+                sample["tags"]["pricing_model"] = json!(PRICE_MODEL_VERSION.to_string());
+            }
             (format!("{}:{name}", job.id), sample.to_string())
         })
         .collect()

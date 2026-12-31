@@ -132,11 +132,19 @@ busy() {
     )
 }
 
-# Deletes what project $1's jobs built, once no job of it but $2 runs: build output is big, and each project held its own.
-# Crate downloads go too where the package cache has them. Other caches stay, and so does all of it for a job sent with
-# --env OPEN_RUNNER_KEEP_BUILD=1.
+# Retain warm build output by default when the disk has room. The per-project cleanup still
+# enforces its normal budget immediately afterwards. Explicit 0/1 retain old operator control.
+keep_build_cache() {
+    if grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$1/env" 2>/dev/null; then return 0; fi
+    if grep -qx 'OPEN_RUNNER_KEEP_BUILD=0' "$1/env" 2>/dev/null; then return 1; fi
+    # Fail closed with unknown space; protect both an absolute 10 GiB and 10% free.
+    df -Pm "$root" | awk 'NR==2 { ok=($2>0 && $4>=10240 && $4/$2>=0.10) } END { exit !ok }'
+}
+
+# When storage is constrained or explicitly requested, delete build output once no other job of
+# the project runs. Crate downloads go too where the package cache has them.
 drop_build() {
-    ! grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null || return 0
+    ! keep_build_cache "$2" || return 0
     ! busy "$1" "$2" || return 0
     for c in "$root/projects/$1/cache"/*; do
         [ -d "$c" ] && [ ! -L "$c" ] || continue

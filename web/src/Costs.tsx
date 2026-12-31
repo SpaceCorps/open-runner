@@ -130,7 +130,7 @@ export function Costs() {
           {prices.per_minute} per started minute of a job.{" "}
           {own
             ? "Your own price. "
-            : "1.5 times GitHub's standard runner, as this machine's threads are faster. "}
+            : "Default commercial estimate: 2× GitHub’s standard runner (not a guaranteed speedup). "}
           <a className="underline" href={PRICE_SOURCE} target="_blank" rel="noreferrer">
             GitHub lists
           </a>{" "}
@@ -353,11 +353,13 @@ export function Costs() {
       )}
 
       <p className={cn(typeScale.caption, "text-muted-foreground")}>
-        A job counts on the day it started, once it has ended. Only measured CPU time is charged,
+        A job counts on the day it started, once it has ended. Only measured CPU time is priced,
         from the job's cgroup, however many threads it used. A job without a measurement is left out
         of the sums. Containers that a GitHub job starts itself, such as image builds, are not
-        measured. The last column is the same minutes on GitHub's standard runner, not allowing for
-        its slower speed.
+        measured. The last column compares the same minutes on GitHub’s standard runner, without
+        assuming any speedup. Memory and disk are not metered separately. Changing the price
+        recalculates these theoretical historic estimates; previously sent OBOP counters stay at
+        their original price.
       </p>
 
       {pricing ? (

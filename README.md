@@ -120,7 +120,12 @@ open-runner status --json                              # includes workers and re
 open-runner worker remove mini-02                       # when idle
 ```
 
-The web page shows worker availability, CPU and memory reservations, and the worker for each job.
+The web page shows worker availability, CPU and memory reservations, and the worker for each job. `status` and
+`status --json` also show `cpu_busy_1m` (mean busy threads) and `cpu_window_s` (actual observed seconds up to 60),
+calculated from cumulative Linux CPU counters on existing status and worker health requests. First readings, reboots,
+and gaps in sampling show a shorter measured window or no value until enough samples arrive. It does not conflate Linux
+load (including disk wait) with CPU busy threads, and starts no additional polling daemon. Older payloads may only
+supply an instantaneous `cpu_busy` reading, explicitly labelled as such.
 You can set the same filters under **New job → Worker, image, limits and results** or in
 `open-runner.toml`:
 
@@ -179,9 +184,18 @@ address with a token in it is refused. Submodules are fetched, Git LFS files are
 
 ## Caches
 
-A cache folder is kept between the jobs of its project, with two exceptions, as they fill a disk fast. Build output (a
-cache named `target`) is deleted once no job of the project runs, so the next job compiles anew. Crate downloads are
-deleted too while the shared package cache below is in use. `--env OPEN_RUNNER_KEEP_BUILD=1` keeps both.
+A cache folder is kept between the jobs of its project. Build output (`target`) and downloaded crates stay warm
+by default while the worker has at least 10 GiB and 10% free disk; normal project limits and eviction still apply.
+When space is lower, idle build output is dropped, as are downloads available from the shared package cache.
+Use `--env OPEN_RUNNER_KEEP_BUILD=0` to explicitly discard build output after the last job, or `=1` to prefer keeping
+it (still subject to the project budget). Warm targets avoid recompiling dependencies on each sequential build.
+
+Cargo locks a shared target directory. Keep related sequential jobs on the same target, but use separate **stable**
+caches for different simultaneous Rust build/test lanes if actual logs show a target lock. For example,
+`--cache target-tests --env CARGO_TARGET_DIR=target-tests -- cargo test` versus
+`--cache target-release --env CARGO_TARGET_DIR=target-release -- cargo build --release`. This trades more disk for
+less lock contention; never assume every workload benefits. No scheduling or parallelism changes are made from a
+single CPU snapshot.
 
 ## Metrics to obop
 
@@ -306,17 +320,26 @@ a fifth of the hourly call limit. One fine-grained token covers the repositories
 The page's "Costs" shows what each job would theoretically cost, on a calendar with totals per day, week and month for each
 organization (the owner of the job's repository; a sent folder without a known repository is "No repository").
 
-The default price is $0.009 per minute for 2 vCPUs, so $0.000075 per CPU second, and a job costs at least $0.009 for each
-started minute. That is 1.5 times GitHub's standard Linux x64 runner
-([$0.006 per minute for 2 cores](https://docs.github.com/en/billing/reference/actions-runner-pricing), and $0.082 for 32
-cores, $0.0026 per core, as listed on 2026-12-30). The factor is for a faster machine: in PassMark's single thread rating a
-Ryzen 9 9955HX scores about 4390 and an EPYC 7763, a CPU of hosted runners, about 2520, and jobs timed on both ran 1.3 to
-1.4 times as fast. You can change the price on the page (it is kept in `~/.config/open-runner/prices.toml`).
+The default commercial estimate (model v2) is **$0.012 per minute for the 2-vCPU reference runner**, or $0.0001
+per measured CPU second. The job estimate is the greater of CPU time × $0.0001 and $0.012 × ceil(elapsed seconds/60).
+This is twice GitHub's [standard private-repository Linux x64 list rate](https://docs.github.com/en/billing/reference/actions-runner-pricing)
+($0.006/min for [2 vCPU/8 GB](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), checked 2026-12-31).
+AMD's [Ryzen 9 9955HX](https://www.amd.com/en/products/processors/laptop/ryzen/9000-series/amd-ryzen-9-9955hx.html)
+has 16 cores/32 threads. PassMark's submitted single-thread scores for
+[9955HX](https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+9+9955HX&id=6664) (4,393) and
+[EPYC 7763](https://www.cpubenchmark.net/cpu.php?cpu=AMD+EPYC+7763) (2,518), as of 2026-12-31, give roughly 1.74x
+for that synthetic measure; the latter is an illustrative server CPU, not a guaranteed GitHub host. The 2× rate is a provisional commercial choice, **not**
+an established 2× build speedup; GitHub does not promise a specific CPU model. Compare completed like-for-like builds
+and test runs before changing the factor. The rate is configurable on Costs; `~/.config/open-runner/prices.toml` stores
+an explicit chosen/schema-versioned rate. Existing chosen prices are preserved.
 
-CPU time and peak memory are read from each job's cgroup while it runs (cgroup v2, Docker on the same system as the job's
-folder). A job without a measurement, such as an older one, is marked as an estimate: it counts as if it had kept 2 CPUs
-busy, or its `--cpu` limit if lower. The history is kept in `~/.open-runner/history` on the box, one small file per job,
-and stays when jobs are deleted.
+CPU time and peak memory are read from each job's cgroup (cgroup v2, Docker on the worker). A job without a valid CPU
+measurement is counted but has **no cost** or CPU estimate; the UI and OBOP use the same policy. Memory, storage and
+energy are not separately priced: the wall-time floor accounts for occupying the runner, rather than a measured
+full cost of ownership. Started minutes round up; fractional CPU seconds are priced without per-job cent rounding.
+The dashboard recalculates historic estimates at the current configured rate. Already delivered OBOP counters retain
+their original rate; new cost samples include `pricing_model=2`. This is a theoretical estimate, not actual invoicing.
+The history is kept in `~/.open-runner/history` on the box, one small file per job, and stays when jobs are deleted.
 
 For the jobs of GitHub runners on the box, add to the script that the runner's `.env` names as
 `ACTIONS_RUNNER_HOOK_JOB_STARTED`, and to the one for `ACTIONS_RUNNER_HOOK_JOB_COMPLETED`, a copy of

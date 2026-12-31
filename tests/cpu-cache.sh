@@ -1,0 +1,45 @@
+#!/bin/sh
+# Deterministic fixtures: no docker, SSH, sleep, real runner, or workload.
+set -eu
+cd "$(dirname "$0")/.."
+. ./remote/cpu.sh
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Git Bash test runners may lack flock; only single-process fixtures use this local shim.
+command -v flock >/dev/null || flock() { return 0; }
+h=$work/history
+boot=face-1234
+[ -z "$(cpu_record "$h" 100 "$boot" 1000 500 32)" ]
+[ "$(cpu_record "$h" 105 "$boot" 1100 550 32)" = '16.000 5.00' ]
+cpu_record "$h" 120 "$boot" 1400 550 32 >/dev/null
+cpu_record "$h" 150 "$boot" 2000 1150 32 >/dev/null
+[ "$(cpu_record "$h" 165 "$boot" 2300 1150 32)" = '16.000 60.00' ]
+# Counter reset, boot reset, long inactive interval: no average manufactured.
+[ -z "$(cpu_record "$h" 166 "$boot" 1 0 32)" ]
+[ "$(cpu_record "$h" 171 "$boot" 101 50 32)" = '16.000 5.00' ]
+[ -z "$(cpu_record "$h" 1 dead-2222 100 50 32)" ]
+[ -z "$(cpu_record "$h" 1000 dead-2222 10000 5000 32)" ]
+[ "$(cpu_record "$h" 1005 dead-2222 10100 5050 32)" = '16.000 5.00' ]
+[ -z "$(cpu_record "$h" 1010 dead-2222 10200 5100 16)" ]
+# Bracket interpolation over a close sample gap, unequal sampling cadence.
+h=$work/edge
+cpu_record "$h" 100 "$boot" 1000 500 8 >/dev/null
+cpu_record "$h" 106 "$boot" 1120 560 8 >/dev/null
+cpu_record "$h" 160 "$boot" 2200 1100 8 >/dev/null
+[ "$(cpu_record "$h" 165 "$boot" 2300 1150 8)" = '4.000 60.00' ]
+[ "$(wc -l < "$h")" -le 64 ]
+# Isolate only policy logic from the rest of the Linux-only runner.
+root=$work
+. ./remote/pool.sh
+[ "$(worker_info mini linux x86_64 8 1024 4096 100 "$boot" 1000 500)" = 'linux x86_64 8 1024 4096 - -' ]
+[ "$(worker_info mini linux x86_64 8 1024 4096 105 "$boot" 1100 550)" = 'linux x86_64 8 1024 4096 4.000 5.00' ]
+[ "$(worker_info old linux x86_64 8 1024 4096)" = 'linux x86_64 8 1024 4096 - -' ]
+cat() { case "$*" in /proc/sys/kernel/random/boot_id) echo face-1234;; *) command cat "$@";; esac; }
+. ./remote/lib.sh
+job=$work/job; mkdir "$job"
+df() { printf 'Filesystem 1M-blocks Used Available Use%% Mounted on\nfixture 100000 50000 %s 50%% /\n' "$free"; }
+free=25000; keep_build_cache "$job"
+free=5000; ! keep_build_cache "$job"
+printf 'OPEN_RUNNER_KEEP_BUILD=1\n' > "$job/env"; keep_build_cache "$job"
+free=25000; printf 'OPEN_RUNNER_KEEP_BUILD=0\n' > "$job/env"; ! keep_build_cache "$job"
+echo 'rolling CPU and bounded cache policy fixtures passed'
