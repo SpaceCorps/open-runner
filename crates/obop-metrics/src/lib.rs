@@ -32,6 +32,8 @@ pub struct Job<'a> {
     pub id: &'a str,
     /// The organization, "" when it is not known.
     pub owner: &'a str,
+    /// The project it belongs to, "" when it is in none or that is not known.
+    pub project: &'a str,
     /// Unix seconds.
     pub started: u64,
     pub ended: u64,
@@ -64,7 +66,10 @@ pub fn samples(job: &Job, price: Price) -> Vec<(String, String)> {
     values
         .into_iter()
         .map(|(name, value)| {
-            let sample = json!({"kind": "counter", "name": name, "value": value, "tags": {"org": org}});
+            let mut sample = json!({"kind": "counter", "name": name, "value": value, "tags": {"org": org}});
+            if !job.project.is_empty() {
+                sample["tags"]["project"] = job.project.into();
+            }
             (format!("{}:{name}", job.id), sample.to_string())
         })
         .collect()

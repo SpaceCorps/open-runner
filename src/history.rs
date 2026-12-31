@@ -27,6 +27,8 @@ pub struct Record {
     /// The runner, or the computer that sent the job.
     pub runner: String,
     pub title: String,
+    /// The folder it was sent from, on that computer. Empty when it was not sent from one, or is not known.
+    pub folder: String,
 }
 
 /// Collects what has ended since the last time, and returns all of the history.
@@ -41,7 +43,9 @@ fn parse(text: &str) -> Vec<Record> {
 }
 
 fn record(line: &str) -> Option<Record> {
-    let f: Vec<&str> = line.splitn(12, '\t').collect();
+    let mut f: Vec<&str> = line.splitn(13, '\t').collect();
+    // Lines from before the folder was kept end with the title.
+    let folder = if f.len() == 13 { f.pop().unwrap_or_default() } else { "" };
     let [
         id,
         kind,
@@ -73,6 +77,7 @@ fn record(line: &str) -> Option<Record> {
         peak_bytes: peak.parse().ok().filter(|p| *p > 0),
         runner: runner.into(),
         title: title.into(),
+        folder: folder.into(),
     })
 }
 
@@ -128,7 +133,7 @@ mod tests {
     #[test]
     fn lines_of_the_history() {
         let records = parse(
-            "a\topen-runner\t\tfolder\tdone\t10\t20\t4\t2500000\t1048576\tPC\techo a\tb\n\
+            "a\topen-runner\t\tfolder\tdone\t10\t20\t4\t2500000\t1048576\tPC\techo a\tC:\\git\\app\n\
              b\tgithub\torg/app\t\tfailed\t30\t90\t\t\t\tbox-1\tCI / test\n\
              cut\topen-runner\t\tp\tlost\t10\t\t4\t\t\t\tx\nnonsense\n",
         );
@@ -138,6 +143,7 @@ mod tests {
         assert_eq!((gh.cpus, gh.cpu_seconds, gh.peak_bytes), (None, None, None));
         assert_eq!((own.owner.as_str(), own.repository.as_str()), ("", "folder"));
         assert_eq!((own.cpu_seconds, own.peak_bytes), (Some(2.5), Some(1 << 20)));
-        assert_eq!(own.title, "echo a\tb");
+        assert_eq!((own.title.as_str(), own.folder.as_str()), ("echo a", r"C:\git\app"));
+        assert_eq!(gh.folder, "");
     }
 }

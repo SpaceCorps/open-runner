@@ -8,7 +8,7 @@ repository = "https://github.com/SpaceCorps/open-runner"
 description = "Run builds, tests and other jobs on your own machine, with limits, a queue, a command line and a web page."
 
 [workspace]
-members = ["crates/obop-metrics", "crates/package-cache", "tests/obop-metrics-tests", "tests/package-cache-tests"]
+members = ["crates/obop-metrics", "crates/package-cache", "crates/projects", "tests/obop-metrics-tests", "tests/package-cache-tests", "tests/projects-tests"]
 
 [dependencies]
 anyhow = "1"
@@ -24,6 +24,7 @@ jiff = { version = "0.2", default-features = false, features = ["std"] }
 rpassword = "7"
 obop-metrics = { path = "crates/obop-metrics" }
 package-cache = { path = "crates/package-cache" }
+projects = { path = "crates/projects" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tar = { version = "0.4", default-features = false }

@@ -186,7 +186,8 @@ deleted too while the shared package cache below is in use. `--env OPEN_RUNNER_K
 ## Metrics to obop
 
 `open-runner web` can send what ended jobs used to the Observability module of an obop instance: for each job the
-counters `jobs`, `cpu_seconds` and `cost_usd`, tagged `org` with the repository's owner. Make a source there, issue its
+counters `jobs`, `cpu_seconds` and `cost_usd`, tagged `org` with the repository's owner and, for a job in a
+[project](#projects), `project` with its name. Make a source there, issue its
 write key, and on the computer that runs the web page:
 
 ```sh
@@ -317,6 +318,15 @@ CPU time and peak memory are read from each job's cgroup while it runs (cgroup v
 folder). A job without a measurement, such as an older one, is marked as an estimate: it counts as if it had kept 2 CPUs
 busy, or its `--cpu` limit if lower. The history is kept in `~/.open-runner/history` on the box, one small file per job,
 and stays when jobs are deleted.
+
+#### Projects
+
+Under "Projects" the costs are sorted by projects of your own. A project names organizations, repositories (`owner/name`)
+and folders (the start of a path as jobs report it, with either slash; a Windows path in any case). A job is in at most
+one project, and the most specific rule wins: a folder (the longest first), then the repository, then the organization.
+Click a row for a side panel that breaks it down by project, repository and folder down to the jobs, and add any of them
+to a project there. Projects are kept in `projects.toml` next to the prices. A job's folder is kept in the history from
+now on, and for older jobs only while their own folder is still on the box.
 
 For the jobs of GitHub runners on the box, add to the script that the runner's `.env` names as
 `ACTIONS_RUNNER_HOOK_JOB_STARTED`, and to the one for `ACTIONS_RUNNER_HOOK_JOB_COMPLETED`, a copy of
