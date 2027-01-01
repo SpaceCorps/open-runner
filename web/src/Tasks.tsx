@@ -21,14 +21,14 @@ export function TaskManager({ overview, machine }: { overview: Overview; machine
           </Button>
         ))}
       </nav>
-      <div className="min-h-0 flex-1 overflow-x-auto rounded-lg border">
+      <div className="min-h-0 flex-1 overflow-hidden rounded-lg border">
         {/* Another machine starts with its own readings and history. */}
         <iframe
           key={machine}
           title={`Task manager of ${label(machine)}`}
           src={`/taskmanager/index.html?machine=${encodeURIComponent(machine)}`}
-          // The app is made for a window of at least 760 points.
-          className="block h-full w-full min-w-[760px] border-0"
+          // As wide as there is room for: the app lays itself out for a narrow frame.
+          className="block h-full w-full border-0"
         />
       </div>
     </div>
