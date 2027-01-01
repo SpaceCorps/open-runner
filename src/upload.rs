@@ -46,6 +46,9 @@ pub fn send(
 ) -> Result<Sent> {
     let started = Instant::now();
     let script = if folder.is_some() {
+        // Check the actual host/filesystems before packing any source, without installing tools.
+        ended(host.command(&preflight_script()).stdin(Stdio::null()).status()?)
+            .context("source upload requires Python3 and atomic Linux no-replace rename")?;
         receive_script(id)
     } else {
         // A repository job sends only its metadata here, not the checkout. Do not label it as
@@ -73,10 +76,21 @@ pub fn send(
     Ok(sent)
 }
 
+fn preflight_script() -> String {
+    format!(
+        "umask 077; root=\"$HOME/.open-runner\"; \
+         command -v python3 >/dev/null && command -v flock >/dev/null && \
+         mkdir -p \"$root/uploads\" \"$root/jobs\" && [ ! -L \"$root/uploads\" ] || exit 1;\n{}\natomic_upload check \"$root\"",
+        include_str!("../remote/atomic-upload.sh")
+    )
+}
+
 fn receive_script(id: &str) -> String {
     format!(
-        "root=\"$HOME/.open-runner\"; id={};\n{}",
+        "root=\"$HOME/.open-runner\"; id={};\n{}\n{}\n{}",
         crate::remote::quote(id),
+        include_str!("../remote/uploads.sh"),
+        include_str!("../remote/atomic-upload.sh"),
         include_str!("../remote/receive.sh")
     )
 }
@@ -89,7 +103,10 @@ fn pack(
     complete: bool,
 ) -> Result<Sent> {
     ensure!(
-        !extra.iter().any(|(name, _)| *name == "source-complete"),
+        extra.iter().all(|(name, _)| {
+            let path = Path::new(name);
+            path.components().count() == 1 && path.file_name() == Some(path.as_os_str()) && *name != "source-complete"
+        }),
         "source-complete is reserved for the upload receipt"
     );
     let mut tar = tar::Builder::new(Counted { inner: out, bytes: 0 });
@@ -208,19 +225,27 @@ mod tests {
     #[test]
     fn completed_receipt_is_recorded_in_an_isolated_home() {
         let home = tempfile::tempdir().unwrap();
+        assert!(
+            Command::new("sh")
+                .args(["-c", &preflight_script()])
+                .env("HOME", home.path())
+                .status()
+                .unwrap()
+                .success()
+        );
         let source = tempfile::tempdir().unwrap();
         std::fs::write(source.path().join("file.txt"), b"tiny source").unwrap();
         let mut bytes = Vec::new();
         pack(&mut bytes, Some(source.path()), false, &[("meta", "metadata")], true).unwrap();
         let mut child = Command::new("sh")
-            .args(["-c", &receive_script("fixture-job")])
+            .args(["-c", &receive_script("20270101-120000-0123456789abcdef")])
             .env("HOME", home.path())
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
         child.stdin.take().unwrap().write_all(&bytes).unwrap();
         assert!(child.wait().unwrap().success());
-        let job = home.path().join(".open-runner/jobs/fixture-job");
+        let job = home.path().join(".open-runner/jobs/20270101-120000-0123456789abcdef");
         assert_eq!(std::fs::read(job.join("work/file.txt")).unwrap(), b"tiny source");
         let phase = std::fs::read_to_string(job.join("phases")).unwrap();
         assert!(
@@ -293,7 +318,7 @@ mod tests {
     #[test]
     fn tracked_files_are_sent_even_when_ignored() {
         let dir = tempfile::tempdir().unwrap();
-        for f in ["kept.lock", "other.lock", "gone", "ÃƒÂ© new"] {
+        for f in ["kept.lock", "other.lock", "gone", "é new"] {
             std::fs::write(dir.path().join(f), "x").unwrap();
         }
         std::fs::write(dir.path().join(".gitignore"), "*.lock\n").unwrap();
@@ -311,9 +336,6 @@ mod tests {
         std::fs::remove_file(dir.path().join("gone")).unwrap();
         let mut names: Vec<_> = files(dir.path(), false).unwrap();
         names.sort();
-        assert_eq!(
-            names,
-            [".gitignore", "kept.lock", "ÃƒÂ© new"].map(|f| dir.path().join(f))
-        );
+        assert_eq!(names, [".gitignore", "kept.lock", "é new"].map(|f| dir.path().join(f)));
     }
 }

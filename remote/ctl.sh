@@ -337,6 +337,7 @@ case $cmd in
         echo "$from"
         [ "$size" -le "$from" ] || tail -c "+$((from + 1))" "$dir/log" | head -c 262144 ;;
     clean)
+        clean_uploads
         for d in "$jobs"/*/; do
             d=${d%/}
             case $(state "$d") in

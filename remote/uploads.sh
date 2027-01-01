@@ -1,4 +1,12 @@
-# Read-only stage receipts. No timeout guesses, unlink, signals or cleanup.
+# Read-only stage receipts. No timeout guesses or signals.
+# New folder IDs are disjoint from the four-hex suffix used by legacy senders.
+upload_id() {
+    case "$1" in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-????????????????) ;;
+        *) return 1 ;;
+    esac
+    case "${1##*-}" in *[!0-9a-f]*) return 1 ;; esac
+}
 upload_state() (
     lock=$root/uploads/$1.lock
     stage=$root/uploads/$1
@@ -16,11 +24,12 @@ upload_state() (
     esac
 )
 upload_records() {
+    [ ! -L "$root/uploads" ] || return 0
     for stage in "$root"/uploads/*/; do
         stage=${stage%/}
         [ -d "$stage" ] && [ ! -L "$stage" ] || continue
         id=${stage##*/}
-        case "$id" in ''|*[!0-9a-f-]*) continue ;; esac
+        upload_id "$id" || continue
         reading=$(upload_state "$id") || continue
         printf 'upload %s %s\n' "$id" "$reading"
     done
@@ -30,7 +39,31 @@ upload_records() {
         [ -d "$job" ] && [ ! -L "$job" ] && [ -f "$job/source-complete" ] &&
             [ ! -L "$job/source-complete" ] && [ ! -e "$job/state" ] || continue
         id=${job##*/}
-        case "$id" in ''|*[!0-9a-f-]*) continue ;; esac
+        upload_id "$id" || continue
         printf 'upload %s received\n' "$id"
     done
+}
+# Called only by explicit new-client clean. Neither uncertain nor live stages
+# are touched; keep empty lock files to avoid inode replacement races.
+clean_uploads() {
+    [ -d "$root/uploads" ] && [ ! -L "$root/uploads" ] || return 0
+    uploads_real=$(realpath -- "$root/uploads") || return 0
+    for stage in "$root"/uploads/*/; do
+        stage=${stage%/}
+        [ -d "$stage" ] && [ ! -L "$stage" ] || continue
+        id=${stage##*/}
+        upload_id "$id" || continue
+        lock=$root/uploads/$id.lock
+        [ -f "$lock" ] && [ ! -L "$lock" ] || continue
+        (
+            exec 9<"$lock" || exit 0
+            flock -n -E 75 9 || exit 0
+            [ -d "$stage" ] && [ ! -L "$stage" ] &&
+                [ "$(realpath -- "$stage")" = "$uploads_real/$id" ] || exit 0
+            rm -rf --one-file-system -- "$stage" &&
+                [ ! -e "$stage" ] && [ ! -L "$stage" ] &&
+                printf 'removed interrupted upload %s\n' "$id"
+        )
+    done
+    return 0
 }
