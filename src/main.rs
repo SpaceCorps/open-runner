@@ -5,6 +5,7 @@ mod actions;
 mod cache;
 mod config;
 mod history;
+mod isolated;
 mod jobs;
 mod login;
 mod metrics;
@@ -111,6 +112,14 @@ enum Command {
     Budget { memory: Option<String> },
     /// Check that the box is ready
     Check,
+    /// Operate a dedicated controller for disposable Studio workers
+    IsolatedPool {
+        /// Protected TOML with allowed worker identities, slot limits and credentials
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, default_value = "127.0.0.1:7886")]
+        listen: SocketAddr,
+    },
     /// Serve the web page
     Web {
         /// Address to listen on. Whoever can reach it and sign in can run commands on the box
@@ -276,6 +285,10 @@ fn main() -> ExitCode {
 
 fn real_main() -> Result<u8> {
     let cli = Cli::parse();
+    if let Command::IsolatedPool { config, listen } = &cli.command {
+        isolated::serve(config, *listen)?;
+        return Ok(0);
+    }
     if let Command::SetLogin { username } = &cli.command {
         let path = login::Login::new(username, &login::ask_password()?)?.save()?;
         println!(
@@ -395,7 +408,7 @@ fn real_main() -> Result<u8> {
             println!("The box is ready.");
         }
         Command::Web { listen } => web::serve(host, listen)?,
-        Command::SetLogin { .. } | Command::Actions { .. } | Command::Metrics { .. } => {
+        Command::IsolatedPool { .. } | Command::SetLogin { .. } | Command::Actions { .. } | Command::Metrics { .. } => {
             unreachable!("handled before the box is needed")
         }
     }
