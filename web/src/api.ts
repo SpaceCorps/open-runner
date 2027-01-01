@@ -179,6 +179,14 @@ export interface Costs {
   pricing_model_version?: number;
 }
 
+export interface Repositories {
+  /** Every known "owner/name", each once. */
+  repositories: string[];
+  projects: Project[];
+  /** The places that could not be read, and why. */
+  errors: string[];
+}
+
 /** There is no session, or it has ended. */
 export class SignedOut extends Error {}
 
@@ -204,6 +212,7 @@ export const api = {
   login: (username: string, password: string) => post("login", { username, password }),
   logout: () => post("logout"),
   costs: () => get<Costs>("costs"),
+  repositories: () => get<Repositories>("repositories"),
   setPrices: (prices: Prices) => post("prices", prices),
   setProjects: (was: Project[], next: Project[]) => post("projects", [was, next]),
   overview: () => get<Overview>("overview"),
