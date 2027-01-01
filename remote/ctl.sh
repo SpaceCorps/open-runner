@@ -201,6 +201,28 @@ $tasks_probe"
     worker_ssh "$address" "$probe" </dev/null || { echo "open-runner: could not read the processes of $1" >&2; exit 5; }
 }
 
+# Ends processes of a machine for the Task Manager page: see end.sh, which is in $task_end.
+end_tasks() { # machine, "end" or "kill", PID:START...
+    machine=$1
+    shift
+    # They become a part of a command: only these characters.
+    for word; do
+        case $word in end | kill) ;; *[!0-9:]* | '') echo "open-runner: '$word' is not a process" >&2; exit 2 ;; esac
+    done
+    start='proc=/proc self=$$'
+    if [ "$machine" = local ]; then
+        sh -c "$start
+$task_end" sh "$@" </dev/null
+        return
+    fi
+    case $machine in *[!a-z0-9._-]* | .*) echo "open-runner: there is no machine '$machine'" >&2; exit 3 ;; esac
+    [ -f "$root/workers/$machine" ] || { echo "open-runner: there is no machine '$machine'" >&2; exit 3; }
+    read -r address _ < "$root/workers/$machine"
+    worker_ssh "$address" "$start
+set -- $*
+$task_end" </dev/null || { echo "open-runner: could not end processes of $machine" >&2; exit 5; }
+}
+
 cmd=$1
 shift
 case $cmd in
@@ -231,6 +253,7 @@ case $cmd in
     runners) runners -7days ;;
     history) collect_history ;;
     tasks) tasks "$@" ;;
+    task-end) end_tasks "$@" ;;
     status)
         find_job "$1"
         printf '%s\t%s\t%s\n' "$found" "$(state "$dir")" "$(cat "$dir/exit" 2>/dev/null || echo -)" ;;

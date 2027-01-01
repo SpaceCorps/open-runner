@@ -1,0 +1,10 @@
+[package]
+name = "task-end-tests"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde_json = "1"
+task-end = { path = "../../crates/task-end" }
+tempfile = "3"

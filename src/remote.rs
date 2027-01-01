@@ -20,6 +20,10 @@ const CTL: &str = concat!(
     include_str!("../remote/cache.sh"),
     include_str!("../remote/pool.sh"),
     include_str!("../remote/dispatch.sh"),
+    // As text of a variable, to run here or to send on to a worker.
+    "task_end=$(cat <<'OPEN_RUNNER_END'\n",
+    include_str!("../remote/end.sh"),
+    "OPEN_RUNNER_END\n)\n",
     include_str!("../remote/ctl.sh"),
 );
 

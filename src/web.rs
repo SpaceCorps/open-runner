@@ -203,6 +203,10 @@ impl App {
                     .with_header(header("Cache-Control", "no-store"))
                     .boxed())
             }
+            (Method::Post, ["api", "tasks", machine, "end"]) => {
+                ensure!(jobs::project_name(machine) == *machine, "'{machine}' is not a machine");
+                self.end_tasks(machine, &body(r)?)
+            }
             // The GitHub jobs that wait for this box.
             (Method::Get, ["api", "actions"]) => {
                 let mut report = self.actions.report()?;
@@ -290,6 +294,46 @@ impl App {
             }
             _ => Ok(message(404, "there is nothing here")),
         }
+    }
+
+    /// Ends processes of a machine. Who may be ended is decided there: see remote/end.sh. Each one is logged.
+    fn end_tasks(&self, machine: &str, request: &task_end::Request) -> Result<ResponseBox> {
+        let mut args = vec!["task-end".to_string(), machine.to_string()];
+        args.extend(request.args());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let action = request.action.word();
+        let log = |what: &str| {
+            eprintln!(
+                "end task: {} machine={machine} action={action} {what}",
+                jiff::Timestamp::now()
+            );
+        };
+        let out = self.host.ctl(&args).inspect_err(|e| {
+            for p in &request.processes {
+                log(&format!("pid={} outcome=unknown: {e:#}", p.pid));
+            }
+        })?;
+        let install = "cargo install --locked --force --git https://github.com/SpaceCorps/RustTaskManager rtm-cli";
+        let why = match task_end::reply(request, &out) {
+            task_end::Reply::Ended(ended) => {
+                for one in &ended {
+                    let message = one.message.as_deref().unwrap_or_default();
+                    log(&format!(
+                        "pid={} name={:?} outcome={:?} {message}",
+                        one.process.pid, one.name, one.outcome
+                    ));
+                }
+                return Ok(json(200, &task_end::answer(&ended)));
+            }
+            task_end::Reply::Missing(host) => format!("rtm is not installed on {host}. Run there: {install}"),
+            task_end::Reply::Outdated(host) => {
+                format!("rtm on {host} is too old to end processes. Run there: {install}")
+            }
+        };
+        for p in &request.processes {
+            log(&format!("pid={} outcome=not-tried: {why}", p.pid));
+        }
+        Ok(message(409, &why))
     }
 
     fn history(&self) -> Result<Vec<history::Record>> {

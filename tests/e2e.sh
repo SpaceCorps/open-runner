@@ -159,6 +159,16 @@ ok "web: a link that leads out is refused" "$(code -b "$session" "$at/api/jobs/$
 ok "web: all results" "$(api "$at/api/jobs/$w/results.tar" | tar -tf - | grep -c 'a b')" 1
 ok "web: task manager: a reading" "$(api --compressed $at/api/tasks/local)" '{"version":1,"args":"reading"}'
 ok "web: task manager: with the ports" "$(api --compressed "$at/api/tasks/local?ports=1")" '{"version":1,"args":"reading --ports"}'
+# Ending: the stand-in only says what it was asked to end and denies nothing, so no signal and no sudo.
+printf '#!/bin/sh\necho "$*" >>"%s/killed"\nfor a; do last=$a; done\necho "{\\"results\\":[{\\"pid\\":${last%%%%:*},\\"start\\":\\"${last#*:}\\",\\"outcome\\":\\"done\\"}]}"\n' "$tmp" >"$tmp/bin/rtm"
+end() { api -d "$2" "$at/api/tasks/$1/end"; }
+# No process has this ID: it is above what Linux gives out.
+gone='{"action":"kill","processes":[{"pid":4999999,"start":"7"}]}'
+ok "web: task manager: end task" "$(end local "$gone") $(cat "$tmp/killed")" '{"results":[{"outcome":"done","pid":4999999,"start":"7"}]} kill --json --force 4999999:7'
+ok "web: task manager: process 1 and the server stay" "$(end local "{\"action\":\"kill\",\"processes\":[{\"pid\":1,\"start\":\"1\"},{\"pid\":$web,\"start\":\"1\"}]}" | grep -o '"outcome":"protected"' | wc -l) $(wc -l <"$tmp/killed")" "2 1"
+ok "web: task manager: ending only for the signed in, from our page, on a known machine" "$(code -H 'X-Open-Runner: 1' -d "$gone" $at/api/tasks/local/end) $(code -b "$session" -d "$gone" $at/api/tasks/local/end) $(code -b "$session" -H 'X-Open-Runner: 1' -d "$gone" $at/api/tasks/nope/end) $(code -b "$session" -H 'X-Open-Runner: 1' -d '{"action":"kill","processes":[{"pid":2,"start":"$(id)"}]}' $at/api/tasks/local/end)" "401 403 400 400"
+printf '#!/bin/sh\necho "error: unexpected argument" >&2\nexit 2\n' >"$tmp/bin/rtm"
+ok "web: task manager: an rtm too old to end" "$(end local "$gone" | grep -c 'too old to end processes')" 1
 printf '#!/bin/sh\necho "error: unrecognized subcommand" >&2\nexit 2\n' >"$tmp/bin/rtm"
 ok "web: task manager: an old rtm" "$(api --compressed $at/api/tasks/local | grep -c '"outdated":true')" 1
 ok "web: task manager: only for machines, and signed in" "$(code -b "$session" $at/api/tasks/nope) $(code -b "$session" $at/api/tasks/..%2Fx) $(code $at/api/tasks/local)" "400 400 401"

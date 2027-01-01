@@ -575,6 +575,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tar",
+ "task-end",
  "tempfile",
  "tiny_http",
  "toml",
@@ -817,6 +818,23 @@ checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
 dependencies = [
  "filetime",
  "libc",
+]
+
+[[package]]
+name = "task-end"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "task-end-tests"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "task-end",
+ "tempfile",
 ]
 
 [[package]]

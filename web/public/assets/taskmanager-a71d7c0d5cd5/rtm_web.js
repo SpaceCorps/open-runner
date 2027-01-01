@@ -16,12 +16,54 @@ export class TaskManager {
         wasm.__wbg_taskmanager_free(ptr, 0);
     }
     /**
+     * Offers End task, which the page then has to carry out.
+     */
+    allowEnding() {
+        wasm.taskmanager_allowEnding(this.__wbg_ptr);
+    }
+    /**
      * Text that the person asked to copy and that the app could not put on
      * the clipboard itself, which is so without https.
      * @returns {string | undefined}
      */
     copied() {
         const ret = wasm.taskmanager_copied(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * Says why the request `id` has no answer.
+     * @param {number} id
+     * @param {string} why
+     */
+    endFailed(id, why) {
+        const val2 = +id;
+        const ptr0 = passStringToWasm0(why, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.taskmanager_endFailed(this.__wbg_ptr, val2, ptr0, len0);
+    }
+    /**
+     * Takes over what `rtm kill --json` printed for the request `id`.
+     * @param {number} id
+     * @param {string} text
+     */
+    ended(id, text) {
+        const val2 = +id;
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.taskmanager_ended(this.__wbg_ptr, val2, ptr0, len0);
+    }
+    /**
+     * The next request to end processes, as JSON: `id`, `action` (`end` or
+     * `kill`) and `processes`, each with `pid` and `start`, a string.
+     * @returns {string | undefined}
+     */
+    ending() {
+        const ret = wasm.taskmanager_ending(this.__wbg_ptr);
         let v1;
         if (ret[0] !== 0) {
             v1 = getStringFromWasm0(ret[0], ret[1]);
@@ -1379,7 +1421,7 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 195, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 197, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___wasm_bindgen_e229034cc476cb6c___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_e229034cc476cb6c___JsError___true_);
             return ret;
         },
@@ -1390,11 +1432,11 @@ function __wbg_get_imports() {
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 18, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___js_sys_bc995a5f463ff8c1___Array______true__9);
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___js_sys_bc995a5f463ff8c1___Array______true__13);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 68, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 70, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_e229034cc476cb6c___JsValue___true_);
             return ret;
         },
@@ -1439,8 +1481,8 @@ function wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___js_sys_b
     wasm.wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___js_sys_bc995a5f463ff8c1___Array______true_(arg0, arg1, arg2);
 }
 
-function wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___js_sys_bc995a5f463ff8c1___Array______true__9(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___js_sys_bc995a5f463ff8c1___Array______true__9(arg0, arg1, arg2);
+function wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___js_sys_bc995a5f463ff8c1___Array______true__13(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___js_sys_bc995a5f463ff8c1___Array______true__13(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_e229034cc476cb6c___convert__closures_____invoke___wasm_bindgen_e229034cc476cb6c___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_e229034cc476cb6c___JsError___true_(arg0, arg1, arg2) {

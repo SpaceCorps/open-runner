@@ -1,0 +1,12 @@
+[package]
+name = "task-end"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+description = "A request of the web page to end processes, and what became of them."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
