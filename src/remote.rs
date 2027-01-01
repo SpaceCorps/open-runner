@@ -53,12 +53,20 @@ impl Host {
     }
 
     pub fn command(&self, script: &str) -> Command {
+        self.upload_command(script, false)
+    }
+
+    /// Ask OpenSSH to negotiate compression for an upload only. A shared master could ignore
+    /// this request, so use a separate connection when explicitly requested. Tar is unchanged.
+    pub fn upload_command(&self, script: &str, compress: bool) -> Command {
         match &self.0 {
             Some(host) => {
                 let mut c = Command::new("ssh");
                 c.args(["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15"]);
                 // On Windows ssh cannot share a connection: it breaks off as soon as a folder is sent.
-                if cfg!(unix) {
+                if compress {
+                    c.args(["-C", "-o", "ControlPath=none"]);
+                } else if cfg!(unix) {
                     c.args([
                         "-o",
                         "ControlMaster=auto",
@@ -166,6 +174,21 @@ mod tests {
                 .unwrap();
             assert_eq!(String::from_utf8(out.stdout).unwrap(), s);
         }
+    }
+
+    #[test]
+    fn upload_compression_is_explicit_and_never_uses_an_existing_master() {
+        let host = Host::new("builder@box").unwrap();
+        let command = host.upload_command("tar -xf -", true);
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy()).collect();
+        assert!(args.contains(&"-C".into()));
+        assert!(args.contains(&"ControlPath=none".into()));
+        assert_eq!(&args[args.len() - 3..], ["--", "builder@box", "tar -xf -"]);
+        let normal = host.command("tar -xf -");
+        assert!(!normal.get_args().any(|arg| arg == "-C"));
+        let local = Host::new("local").unwrap().upload_command("tar -xf -", true);
+        assert_eq!(local.get_program(), "sh");
+        assert!(!local.get_args().any(|arg| arg == "-C"));
     }
 
     #[test]

@@ -12,6 +12,17 @@ worker_ssh() {
         "$@"
 }
 
+# Only the explicit source upload requests compression. Never reuse a possibly uncompressed
+# ControlMaster for this transfer; keep the same trusted address and strict host-key policy.
+worker_upload_ssh() {
+    if [ "${COMPRESS_UPLOAD:-0}" = 1 ] && [ ! -s env ] && [ ! -e work/.git ] && [ ! -L work/.git ]; then
+        ssh -C -o ControlPath=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=4 \
+            -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -- "$@"
+    else
+        worker_ssh "$@"
+    fi
+}
+
 # The same probe runs on the coordinator and over SSH. Values are data, never sourced.
 probe='
     os=linux

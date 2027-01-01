@@ -482,7 +482,9 @@ were cut off, or were sent by an older open-runner, are deleted when a later job
 
 A result inside a cache folder, such as `target/release/app`, comes back only when `--out` names it before the run.
 
-Each run sends the whole folder again. The Docker socket is not passed in, so `docker build` does not work inside a job;
+Each run sends the whole folder again. A folder submission prints the regular source bytes (the historical `MB sent` field), the actual raw tar bytes including headers, and wall time from client connection through confirmed extraction. These are not measured encrypted network bytes. `open-runner list --json` reports `source_receive_s` for completed coordinator receipt on capable Linux boxes, separately from admission wait, worker dispatch and container execution; old or incomplete jobs omit it.
+
+For a slow trusted SSH link, `open-runner run --compress-upload -- cargo test` explicitly asks OpenSSH to negotiate compression on the source upload(s). No extra source copy is retained and the same tar extraction is used; default transport is unchanged. This option is refused with `--repo`, `--git` or any job environment variables (including those from configuration), and is not for folders or commands containing credentials: encrypted compressed sizes may reveal information. Whether compression is negotiated depends on SSH server support; the CLI reports the request, not a measured network compression ratio. Local execution needs no compression. The Docker socket is not passed in, so `docker build` does not work inside a job;
 build images with a GitHub runner.
 
 ## Working on it
