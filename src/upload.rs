@@ -64,6 +64,7 @@ pub fn send(
         folder,
         with_git,
         extra,
+        folder.is_some(),
     );
     // When the box refuses, writing fails as well: the box's own answer says more.
     ended(child.wait()?).context("could not send the folder")?;
@@ -73,20 +74,24 @@ pub fn send(
 }
 
 fn receive_script(id: &str) -> String {
-    // Host-local monotonic receipt: never compare clocks across machines. Missing or invalid
-    // timing data must not prevent a successful extraction, or claim a completed phase.
     format!(
-        r#"umask 077; d="$HOME/.open-runner/jobs/{id}";
-start=$(awk '{{print int($1); exit}}' /proc/uptime 2>/dev/null) || start=;
-mkdir -p "$d/work" && tar -xf - -C "$d" && chmod 755 "$d/work" || exit $?;
-end=$(awk '{{print int($1); exit}}' /proc/uptime 2>/dev/null) || end=;
-case "$start" in ''|*[!0-9]*) exit 0;; esac;
-case "$end" in ''|*[!0-9]*) exit 0;; esac;
-if [ "$end" -ge "$start" ]; then printf 'source_receive_s\t%s\n' "$((end - start))" >> "$d/phases" || :; fi"#
+        "root=\"$HOME/.open-runner\"; id={};\n{}",
+        crate::remote::quote(id),
+        include_str!("../remote/receive.sh")
     )
 }
 
-fn pack(out: impl Write, folder: Option<&Path>, with_git: bool, extra: &[(&str, &str)]) -> Result<Sent> {
+fn pack(
+    out: impl Write,
+    folder: Option<&Path>,
+    with_git: bool,
+    extra: &[(&str, &str)],
+    complete: bool,
+) -> Result<Sent> {
+    ensure!(
+        !extra.iter().any(|(name, _)| *name == "source-complete"),
+        "source-complete is reserved for the upload receipt"
+    );
     let mut tar = tar::Builder::new(Counted { inner: out, bytes: 0 });
     tar.follow_symlinks(false);
     let mut sent = Sent::default();
@@ -114,6 +119,14 @@ fn pack(out: impl Write, folder: Option<&Path>, with_git: bool, extra: &[(&str, 
                 sent.bytes += meta.len();
             }
         }
+    }
+    if complete {
+        let marker = b"open-runner-source-v1\n";
+        let mut h = tar::Header::new_gnu();
+        h.set_size(marker.len() as u64);
+        h.set_mode(0o600);
+        h.set_cksum();
+        tar.append_data(&mut h, "source-complete", &marker[..])?;
     }
     let mut counted = tar.into_inner()?;
     counted.flush()?;
@@ -198,7 +211,7 @@ mod tests {
         let source = tempfile::tempdir().unwrap();
         std::fs::write(source.path().join("file.txt"), b"tiny source").unwrap();
         let mut bytes = Vec::new();
-        pack(&mut bytes, Some(source.path()), false, &[("meta", "metadata")]).unwrap();
+        pack(&mut bytes, Some(source.path()), false, &[("meta", "metadata")], true).unwrap();
         let mut child = Command::new("sh")
             .args(["-c", &receive_script("fixture-job")])
             .env("HOME", home.path())
@@ -225,7 +238,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("file.txt"), b"ordinary source").unwrap();
         let mut bytes = Vec::new();
-        let sent = pack(&mut bytes, Some(dir.path()), false, &[("meta", "metadata")]).unwrap();
+        let sent = pack(&mut bytes, Some(dir.path()), false, &[("meta", "metadata")], false).unwrap();
         assert_eq!(sent.files, 1);
         assert_eq!(sent.bytes, b"ordinary source".len() as u64);
         assert_eq!(sent.tar_bytes, bytes.len() as u64);
@@ -259,7 +272,7 @@ mod tests {
         std::fs::write(dir.path().join(".gitignore"), "target\n.env\n").unwrap();
         let names = |git| {
             let mut buf = Vec::new();
-            pack(&mut buf, Some(dir.path()), git, &[("meta", "m")]).unwrap();
+            pack(&mut buf, Some(dir.path()), git, &[("meta", "m")], false).unwrap();
             let mut names: Vec<String> = tar::Archive::new(&buf[..])
                 .entries()
                 .unwrap()
@@ -280,7 +293,7 @@ mod tests {
     #[test]
     fn tracked_files_are_sent_even_when_ignored() {
         let dir = tempfile::tempdir().unwrap();
-        for f in ["kept.lock", "other.lock", "gone", "é new"] {
+        for f in ["kept.lock", "other.lock", "gone", "ÃƒÂ© new"] {
             std::fs::write(dir.path().join(f), "x").unwrap();
         }
         std::fs::write(dir.path().join(".gitignore"), "*.lock\n").unwrap();
@@ -298,6 +311,9 @@ mod tests {
         std::fs::remove_file(dir.path().join("gone")).unwrap();
         let mut names: Vec<_> = files(dir.path(), false).unwrap();
         names.sort();
-        assert_eq!(names, [".gitignore", "kept.lock", "é new"].map(|f| dir.path().join(f)));
+        assert_eq!(
+            names,
+            [".gitignore", "kept.lock", "ÃƒÂ© new"].map(|f| dir.path().join(f))
+        );
     }
 }

@@ -653,6 +653,9 @@ fn status(host: &Host, json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(m)?);
         return Ok(());
     }
+    for upload in &m.uploads {
+        println!("Upload  {}: {} (not admitted)", upload.id, upload.state);
+    }
     let count = |s: &str| o.jobs.iter().filter(|j| j.state == s).count();
     let gb = |mb: u64| mb as f64 / 1024.0;
     println!("{}: {} running, {} waiting", m.name, count("running"), count("queued"));

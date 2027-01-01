@@ -265,6 +265,9 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
         meta.push_str(&format!("MAX_QUEUED={max}\n"));
     }
 
+    if folder.is_some() {
+        eprintln!("open-runner: receiving source for {id}");
+    }
     let sent = upload::send(
         host,
         &id,
@@ -455,8 +458,17 @@ impl Worker {
 }
 
 /// The box itself. The memory of queued jobs is not in `jobs_mb`.
+#[derive(Debug, Serialize)]
+pub struct UploadReceipt {
+    pub id: String,
+    pub state: String,
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Machine {
+    /// Unadmitted folder uploads observed separately from job reservations.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uploads: Vec<UploadReceipt>,
     pub name: String,
     pub workers: Vec<Worker>,
     pub now: u64,
@@ -502,6 +514,18 @@ fn parse_overview(text: &str) -> Overview {
     for (key, value) in head.lines().filter_map(|l| l.split_once(' ')) {
         let n = value.parse().unwrap_or(0);
         match key {
+            "upload" => {
+                if let Some((id, state)) = value.split_once(' ')
+                    && !id.is_empty()
+                    && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
+                    && matches!(state, "receiving" | "interrupted" | "unknown" | "received")
+                {
+                    m.uploads.push(UploadReceipt {
+                        id: id.into(),
+                        state: state.into(),
+                    });
+                }
+            }
             "worker" => {
                 if let Some(worker) = Worker::parse(value) {
                     m.workers.push(worker);
@@ -683,6 +707,21 @@ fn env_file<'a>(vars: impl Iterator<Item = &'a String>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unadmitted_uploads_are_separate_from_jobs_and_reservations() {
+        let o = parse_overview(
+            "name box\nupload 20270101-120000-abcd receiving\nupload 20270101-120001-abcd interrupted\nupload 20270101-120002-abcd received\nupload bad/path receiving\nupload 20270101-120003-abcd fabricated\n\n",
+        );
+        assert_eq!(o.machine.uploads.len(), 3);
+        assert_eq!(o.machine.uploads[0].state, "receiving");
+        assert_eq!(o.machine.uploads[1].state, "interrupted");
+        assert_eq!(o.machine.uploads[2].state, "received");
+        assert!(o.jobs.is_empty());
+        assert_eq!(o.machine.jobs_mb, 0);
+        let old = parse_overview("name legacy\n\n");
+        assert!(old.machine.uploads.is_empty());
+    }
 
     #[test]
     fn rolling_cpu_status_is_optional_and_not_load_or_reservations() {

@@ -235,7 +235,7 @@ case $cmd in
     list) list ;;
     worker-add) register "$@" ;;
     worker-remove) unregister "$1" ;;
-    overview) refresh_workers; box; workers; echo; list ;;
+    overview) refresh_workers; box; workers; upload_records; echo; list ;;
     box) box ;;
     room) # max_queued, id, mem_mb, cpu, priority, os, arch, worker of a job not sent yet: prints the queued jobs if it is too many
         ID=$2 MEM_MB=$3 CPU=$4 PRIORITY=$5 WANT_OS=$6 WANT_ARCH=$7 WANT_WORKER=$8
