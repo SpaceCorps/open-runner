@@ -485,6 +485,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "known-repositories"
+version = "0.1.0"
+
+[[package]]
+name = "known-repositories-tests"
+version = "0.1.0"
+dependencies = [
+ "known-repositories",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -581,6 +592,7 @@ dependencies = [
  "ignore",
  "include_dir",
  "jiff",
+ "known-repositories",
  "obop-metrics",
  "package-cache",
  "projects",

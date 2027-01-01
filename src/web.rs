@@ -32,6 +32,7 @@ use crate::remote::{Host, ended};
 use crate::repos;
 use crate::runners;
 use crate::sessions::{self, Sessions};
+use crate::visible::Visible;
 
 /// The built page. `vp build` in web/ makes it, and it is in the repository, so that cargo alone can build the program.
 static PAGE: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
@@ -52,6 +53,7 @@ struct App {
     /// Folders being sent by the page, by a random name. A forgotten one goes when 20 newer ones have come.
     uploads: Mutex<Vec<(String, Arc<TempDir>)>>,
     actions: Watcher,
+    visible: Visible,
     prices: PathBuf,
     /// Only one collects the history at a time.
     collecting: Mutex<()>,
@@ -69,6 +71,7 @@ pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
         misses: Mutex::default(),
         uploads: Mutex::default(),
         actions: Watcher::open_runs(),
+        visible: Visible::default(),
         prices: settings.join("prices.toml"),
         collecting: Mutex::default(),
     };
@@ -198,6 +201,7 @@ impl App {
                 projects::replace(&self.projects(), &was, &next)?;
                 Ok(message(200, "the projects are saved"))
             }
+            (Method::Get, ["api", "repositories"]) => self.repositories(),
             (Method::Get, ["api", "tasks", machine]) => {
                 ensure!(jobs::project_name(machine) == *machine, "'{machine}' is not a machine");
                 let mut args = vec!["tasks", machine];
@@ -342,6 +346,38 @@ impl App {
             log(&format!("pid={} outcome=not-tried: {why}", p.pid));
         }
         Ok(message(409, &why))
+    }
+
+    /// Every repository that is known of, and the projects to sort them into. A place that can't be read is named
+    /// among the errors, and the others still count.
+    fn repositories(&self) -> Result<ResponseBox> {
+        let projects = projects::load(&self.projects())?;
+        let mut errors = Vec::new();
+        let github = self.visible.list();
+        if let Some(e) = github.error {
+            errors.push(format!("GitHub: {e}"));
+        }
+        let history = self.history().unwrap_or_else(|e| {
+            errors.push(format!("Job history: {e:#}"));
+            Vec::new()
+        });
+        let settings = Config::user().unwrap_or_else(|e| {
+            errors.push(format!("Settings: {e:#}"));
+            Config::default()
+        });
+        // GitHub comes first, as its spelling of a name is the right one.
+        let names = known_repositories::merge(
+            (github.names.iter())
+                // Without an owner the repository is only a project's name on the box.
+                .chain(history.iter().filter(|r| !r.owner.is_empty()).map(|r| &r.repository))
+                .chain(&settings.actions)
+                .chain(projects.iter().flat_map(|p| &p.repositories))
+                .map(String::as_str),
+        );
+        Ok(json(
+            200,
+            &json!({ "repositories": names, "projects": projects, "errors": errors }),
+        ))
     }
 
     /// Next to the prices.

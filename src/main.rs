@@ -16,6 +16,7 @@ mod repos;
 mod runners;
 mod sessions;
 mod upload;
+mod visible;
 mod web;
 
 use std::net::SocketAddr;
