@@ -36,7 +36,7 @@ finalize_cleanup() {
     limit=$1
     removed=$(docker_bounded 8 rm -f "$container" 2>&1)
     rc=$?
-    if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && case "$removed" in *"No such container"*) true;; *) false;; esac; }; then
+    if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && case "$removed" in *"o such container"*) true;; *) false;; esac; }; then
         note "Docker did not confirm container cleanup; work/cache cleanup deferred"
         return 1
     fi

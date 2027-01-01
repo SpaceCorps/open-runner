@@ -191,7 +191,7 @@ sweep_work() (
         if state=$(timeout -k 2s 5s docker inspect -f '{{.State.Running}}' "open-runner-${d##*/}" 2>&1); then
             [ "$state" = false ] || continue
         else
-            case $state in *"No such object"* | *"No such container"*) ;; *) continue ;; esac
+            case $state in *"o such object"* | *"o such container"*) ;; *) continue ;; esac
         fi
         rm -f "$d/.cleanup-pending"
         [ -d "$d/work" ] && [ ! -L "$d/work" ] || continue
