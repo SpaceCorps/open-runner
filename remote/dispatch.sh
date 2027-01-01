@@ -22,9 +22,40 @@ too_many_queued() {
     [ "$queued" -gt "$1" ]
 }
 
+# Give each admitted job an order on the coordinator, under the reservation lock.
+# Two client IDs can have identical timestamps and random suffixes or skewed clocks.
+enqueue() {
+    number=0
+    if [ -f "$root/queue-number" ]; then read -r number < "$root/queue-number" || return 1; fi
+    case "$number" in ''|*[!0-9]*) return 1 ;; esac
+    printf '%s\n' "$((number+1))" > "$root/queue-number.new" &&
+        mv "$root/queue-number.new" "$root/queue-number" &&
+        printf '%s\n' "$((number+1))" > queue-number &&
+        set_state queued
+}
+
+# One band per project rank, each with the three existing job priorities.
+# Re-read on every pass for all contenders, without changing CPU shares.
+queue_key() {
+    setting=normal
+    file="$root/project-priorities/$PROJECT"
+    if [ -f "$file" ]; then read -r setting < "$file" || setting=normal; fi
+    case "$setting" in
+        low) rank=$PRIORITY ;;
+        high) rank=$((PRIORITY+6)) ;;
+        *) rank=$((PRIORITY+3)) ;;
+    esac
+    # An admission probe comes after admitted peers. Older clients lack a number.
+    order=0
+    if [ -f "$1/queue-number" ]; then read -r order < "$1/queue-number" || order=0
+    elif [ ! -f "$1/state" ]; then order=999999999999999
+    fi
+}
+
 # Called with the coordinator lock held. Reservations live on the job, so a
 # second supervisor cannot claim the same capacity before the first upload.
 choose_worker() {
+    queue_key "$job"
     auto=0 memory=0 cpus=0
     if auto_budget; then
         auto=1
@@ -49,10 +80,11 @@ choose_worker() {
             (
                 WANT_WORKER=any WANT_OS=any WANT_ARCH=any
                 . "$d/meta"
-                echo "$state $assigned $MEM_MB $CPU $PRIORITY $ID $WANT_WORKER $WANT_OS $WANT_ARCH"
+                queue_key "$d"
+                echo "$state $assigned $MEM_MB $CPU $rank $ID $WANT_WORKER $WANT_OS $WANT_ARCH $order"
             )
         done
-    } | awk -v id="$ID" -v mem="$MEM_MB" -v cpu="$CPU" -v priority="$PRIORITY" \
+    } | awk -v id="$ID" -v mem="$MEM_MB" -v cpu="$CPU" -v priority="$rank" -v order="$order" \
         -v auto="$auto" -v memory="$memory" -v cpus="$cpus" -v target="$WANT_WORKER" -v os="$WANT_OS" -v arch="$WANT_ARCH" '
         function matches(w,t,o,a,m,c) {
             return (t=="any" || t==w) && (o=="any" || o=="linux" || o==system_os[w]) &&
@@ -68,7 +100,7 @@ choose_worker() {
             threads[$2]=$6; budget[$2]=$7; disk[$2]=$8
         }
         $1=="running" { used[$2]+=$3; busy[$2]+=$4 }
-        $1=="queued" && ($5>priority || ($5==priority && $6<id)) {
+        $1=="queued" && ($5>priority || ($5==priority && ($10<order || ($10==order && $6<id)))) {
             for (i=1;i<=count;i++) if (matches(names[i],$7,$8,$9,$3,$4)) blocked[names[i]]=1
         }
         END {

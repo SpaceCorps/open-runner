@@ -48,6 +48,14 @@ enum Command {
         #[command(subcommand)]
         command: WorkerCommand,
     },
+    /// Show or change a project's queue rank on this coordinator, including jobs already waiting
+    ProjectPriority {
+        /// Exact project key from "list --json"
+        project: String,
+        /// Omit to inspect. Set normal to remove an override
+        #[arg(value_enum)]
+        priority: Option<Priority>,
+    },
     /// List the jobs on the box
     List {
         #[arg(long)]
@@ -313,6 +321,16 @@ fn real_main() -> Result<u8> {
     match cli.command {
         Command::Run(args) => return run(&host, config, *args),
         Command::Worker { command } => workers(&host, command)?,
+        Command::ProjectPriority { project, priority } => {
+            repos::check_name(&project)?;
+            let setting = match priority {
+                None => "show",
+                Some(Priority::Low) => "low",
+                Some(Priority::Normal) => "normal",
+                Some(Priority::High) => "high",
+            };
+            host.ctl_inherit(&["project-priority", &project, setting])?;
+        }
         Command::List { json } => list(&host, json)?,
         Command::Status { json } => status(&host, json)?,
         Command::Logs { id, follow } => {

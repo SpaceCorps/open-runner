@@ -176,7 +176,11 @@ echo "$$ $boot" > pid
 # A worker is sent the address with the job; here it is the box's setting.
 [ "${2:-}" = worker ] || { cat "$root/package_cache" 2>/dev/null || :; } > cache_url
 # A job that may be refused gets a state only once it is let in, so that those sent at once don't count each other.
-[ -n "$MAX_QUEUED" ] && [ "${2:-}" != worker ] || set_state queued
+if [ "${2:-}" = worker ]; then
+    set_state queued
+elif [ -z "$MAX_QUEUED" ]; then
+    (flock 9 && enqueue) 9> "$root/lock" || { note "cannot record queue order"; finish rejected 125; }
+fi
 
 # Finished jobs are kept for 7 days.
 find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do [ -f "${f%/exit}/.cleanup-pending" ] || wipe "${f%/exit}"; done
@@ -207,7 +211,7 @@ else
                 note "not queued: $queued job(s) wait already"
                 finish rejected 75
             fi
-            set_state queued
+            enqueue || { note "cannot record queue order"; finish rejected 125; }
             exit 1
         ) 9> "$root/lock" && break
         sleep 1

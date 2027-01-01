@@ -237,8 +237,25 @@ case $cmd in
     worker-remove) unregister "$1" ;;
     overview) refresh_workers; box; workers; upload_records; echo; list ;;
     box) box ;;
-    room) # max_queued, id, mem_mb, cpu, priority, os, arch, worker of a job not sent yet: prints the queued jobs if it is too many
-        ID=$2 MEM_MB=$3 CPU=$4 PRIORITY=$5 WANT_OS=$6 WANT_ARCH=$7 WANT_WORKER=$8
+    project-priority)
+        case "$1" in ''|-*|*-|*[!a-z0-9-]*) echo "invalid project key" >&2; exit 2 ;; esac
+        (
+            flock 9 || exit 1
+            dir="$root/project-priorities"
+            file="$dir/$1"
+            case "$2" in
+                show) ;;
+                normal) rm -f "$file" || exit 1 ;;
+                low|high)
+                    mkdir -p "$dir" && printf '%s\n' "$2" > "$file.new" && mv "$file.new" "$file" || exit 1 ;;
+                *) echo "invalid project priority" >&2; exit 2 ;;
+            esac
+            value=normal
+            if [ -f "$file" ]; then read -r value < "$file" || exit 1; fi
+            printf '%s %s\n' "$1" "$value"
+        ) 9> "$root/lock" ;;
+    room) # max_queued, id, mem_mb, cpu, priority, os, arch, worker, project: prints the queued jobs if it is too many
+        ID=$2 MEM_MB=$3 CPU=$4 PRIORITY=$5 WANT_OS=$6 WANT_ARCH=$7 WANT_WORKER=$8 PROJECT=$9
         job=$jobs/$ID
         refresh_workers
         (
