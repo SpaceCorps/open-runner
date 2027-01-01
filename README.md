@@ -201,12 +201,14 @@ Caches outside the folder are shared by all jobs of the project, also jobs that 
 `/usr/local/cargo` Open Runner shares cargo's lock files too. rustup has no lock, and two installs into one folder can
 break it, so jobs that run at once get a toolchain cache (a folder with `rustup` in its name) each.
 
-Build output (a `target` cache, or `node_modules` in the folder) is the exception: it is deleted when the job ends, as it
-fills a disk fast, so the next job compiles anew. That of a folder goes once no job of it builds, what jobs share once no
-job of the project runs. Crate downloads go then too while the shared package cache below is in use, and stay otherwise.
+Build output is the exception: a `target` cache (also `target-tests` and the like inside the folder), or `node_modules`
+in the folder, is deleted when the job ends, as it fills a disk fast, so the next job compiles anew. That of a folder goes
+once no job of it builds, what jobs share once no job of the project runs. Crate downloads go then too while the shared
+package cache below is in use, and stay otherwise. What a job that was cut off left behind goes when the next job starts,
+whatever its project, or with `open-runner clean`.
 
 `--env OPEN_RUNNER_KEEP_BUILD=1` keeps the build output (and those downloads), so that the next job of the folder starts
-warm. The last job of a folder to end decides for it. What is kept still counts against the project's limit: when a
+warm. The last job of a folder to end decides for it, and the last job of the project for what jobs share. What is kept still counts against the project's limit: when a
 project nears it, the caches of folders that no running job builds in go first, the longest unused before the others,
 which is how the kept output of a deleted worktree is reclaimed. `=0` is the same as leaving it unset.
 

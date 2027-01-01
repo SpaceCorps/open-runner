@@ -106,4 +106,29 @@ echo somewhere > "$other/address"
 make_room p 1 "$job" keep >/dev/null
 [ ! -e "$gone" ]
 rm "$other/address"
+# Shared node_modules and target folders of any name are build output too; what is not made from the folder stays.
+rm -r "$other"
+named() { mkdir -p "$cache/work_node_modules-1" "$cache/work_web_node_modules-1" "$cache/work_target_tests-1" "$own/work_target_release-1" "$cache/usr_lib_node_modules-1"; }
+: > "$job/env"; named; drop_build p "$job"
+[ ! -e "$cache/work_node_modules-1" ]
+[ ! -e "$cache/work_web_node_modules-1" ]
+[ ! -e "$cache/work_target_tests-1" ]
+[ ! -e "$own" ]
+[ -d "$cache/usr_lib_node_modules-1" ]
+# What no job deleted goes with the next sweep, also of a project that gets no more jobs, but not what was asked for.
+docker() { return 1; }
+named; rm -f "$cache/keep"; sweep_builds
+[ ! -e "$cache/work_target_tests-1" ]
+[ ! -e "$own" ]
+printf 'OPEN_RUNNER_KEEP_BUILD=1\n' > "$job/env"; named; drop_build p "$job"; sweep_builds
+[ -d "$cache/work_target_tests-1" ]
+[ -d "$own/work_target_release-1" ]
+# Nor under a container that outlived its supervisor.
+rm "$cache/keep" "$own/keep"
+alive() { false; }
+docker() { echo true; }
+sweep_builds
+[ -d "$cache/work_target_tests-1" ]
+echo 0 > "$job/exit"; sweep_builds
+[ ! -e "$cache/work_target_tests-1" ]
 echo 'rolling CPU and bounded cache policy fixtures passed'

@@ -179,31 +179,14 @@ building() {
     )
 }
 
-# As job $2 of project $1 ends: delete build output (target and node_modules), unless the job was sent with
-# OPEN_RUNNER_KEEP_BUILD=1. A folder's goes only once no job of that folder still builds, and not when its last job was
-# sent with =1. What jobs share (sent from the web page, or on a repository of the box) goes once no job of the project
-# runs, as do crate downloads where the package cache has them. Other caches stay.
-drop_build() {
-    # Its command is over: of two jobs that end together, the second one deletes.
-    : > "$2/built"
-    keeps=
-    ! grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null || keeps=1
-    mine=$(build_of "$2")
-    if [ -n "$mine" ] && [ -d "$root/projects/$1/cache/$mine" ]; then
-        # When it was last used: make_room takes the oldest first.
-        touch "$root/projects/$1/cache/$mine"
-        if [ -n "$keeps" ]; then
-            : > "$root/projects/$1/cache/$mine/keep"
-        else
-            rm -f "$root/projects/$1/cache/$mine/keep"
-        fi
-    fi
-    [ -z "$keeps" ] || return 0
-    # Every folder's, so that what a job that was cut off left behind goes too.
+# Deletes the build output of project $1 that no job builds in and none asked to keep: target and node_modules of a
+# folder, and what jobs share once no job of the project runs. $2 is the job that is ending, "" for none: crate downloads
+# go with it where the package cache has them.
+clear_builds() {
     for c in "$root/projects/$1/cache"/folder-*; do
         [ -d "$c" ] && [ ! -L "$c" ] && [ ! -f "$c/keep" ] || continue
         ! building "$1" "$2" "${c##*/}" || continue
-        for b in "$c"/target-* "$c"/*_target-* "$c"/*_node_modules-*; do
+        for b in "$c"/target-* "$c"/*_target-* "$c"/work_target_* "$c"/*_node_modules-*; do
             [ ! -d "$b" ] || [ -L "$b" ] || wipe "$b"
         done
         rmdir "$c" 2>/dev/null || : # only once nothing is left in it
@@ -212,9 +195,64 @@ drop_build() {
     for c in "$root/projects/$1/cache"/*; do
         [ -d "$c" ] && [ ! -L "$c" ] || continue
         case ${c##*/} in
-            target-* | *_target-*) wipe "$c" ;;
-            usr_local_cargo_registry-*) [ ! -s "$2/cache_url" ] || wipe "$c" ;;
+            target-* | *_target-* | work_target_* | work_node_modules-* | work_*_node_modules-*)
+                [ -f "$root/projects/$1/cache/keep" ] || wipe "$c" ;;
+            usr_local_cargo_registry-*) [ -z "$2" ] || [ ! -s "$2/cache_url" ] || [ -f "$root/projects/$1/cache/keep" ] || wipe "$c" ;;
         esac
+    done
+}
+
+# As job $2 of project $1 ends: delete build output, unless the job was sent with OPEN_RUNNER_KEEP_BUILD=1. The last job
+# to end decides, of its folder for the folder's output, and of the project for what jobs share.
+drop_build() {
+    # Its command is over: of two jobs that end together, the second one deletes.
+    : > "$2/built"
+    keeps=
+    ! grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null || keeps=1
+    mine=$(build_of "$2")
+    # When a folder was last used: make_room takes the oldest first.
+    [ -z "$mine" ] || [ ! -d "$root/projects/$1/cache/$mine" ] || touch "$root/projects/$1/cache/$mine"
+    for c in ${mine:+"$root/projects/$1/cache/$mine"} "$root/projects/$1/cache"; do
+        [ -d "$c" ] || continue
+        if [ -n "$keeps" ]; then : > "$c/keep"; else rm -f "$c/keep"; fi
+    done
+    [ -n "$keeps" ] || clear_builds "$1" "$2"
+}
+
+# True when a job of project $1 has lost its supervisor and its container runs on.
+orphaned() {
+    jobs_of "$1" | (
+        while IFS= read -r d; do
+            [ ! -f "$d/exit" ] && ! alive "$d" &&
+                [ "$(docker inspect -f '{{.State.Running}}' "open-runner-${d##*/}" 2>/dev/null)" = true ] && exit 0
+        done
+        exit 1
+    )
+}
+
+# Whether the project in folder $1 has build output that no job asked to keep.
+leftovers() {
+    for b in "$1"/cache/folder-*/target-* "$1"/cache/folder-*/*_target-* "$1"/cache/folder-*/work_target_* "$1"/cache/folder-*/*_node_modules-*; do
+        [ -d "$b" ] && [ ! -f "${b%/*}/keep" ] && return 0
+    done
+    [ ! -f "$1/cache/keep" ] || return 1
+    for b in "$1"/cache/target-* "$1"/cache/*_target-* "$1"/cache/work_target_* "$1"/cache/work_node_modules-* "$1"/cache/work_*_node_modules-*; do
+        [ -d "$b" ] && return 0
+    done
+    return 1
+}
+
+# Deletes the build output that no job is left to delete: a job that was cut off could not, and an older open-runner kept
+# it, also in projects that get no more jobs.
+sweep_builds() {
+    for p in "$root"/projects/*/; do
+        p=${p%/}
+        # Most projects have none: only then are the jobs looked through.
+        [ ! -L "$p" ] && leftovers "$p" || continue
+        (
+            flock -n 8 || exit 0
+            orphaned "${p##*/}" || clear_builds "${p##*/}" ''
+        ) 8> "$p/lock"
     done
 }
 

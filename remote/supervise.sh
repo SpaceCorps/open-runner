@@ -138,6 +138,7 @@ find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | whi
 # The work folders of jobs that could not drop theirs (cut off, or sent by an older open-runner) go here.
 sweep_work
 sweep_projects
+sweep_builds
 
 if [ "${2:-}" = worker ]; then
     # The coordinator already reserved the resources and supplied a checkout.

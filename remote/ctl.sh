@@ -320,7 +320,8 @@ case $cmd in
                 *) wipe "$d" && echo "removed ${d##*/}" ;;
             esac
         done
-        sweep_projects ;;
+        sweep_projects
+        sweep_builds ;;
     repo-add) # name, url, limit
         name=$1
         command -v git >/dev/null || { echo "open-runner: the box has no git" >&2; exit 5; }
