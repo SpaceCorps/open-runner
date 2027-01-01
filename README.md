@@ -425,6 +425,8 @@ as a script and name it in the runner's `.env` as `ACTIONS_RUNNER_HOOK_JOB_START
 logger -t open-runner-ci "$RUNNER_NAME | $GITHUB_REPOSITORY | $GITHUB_RUN_ID | ${GITHUB_HEAD_REF:-$GITHUB_REF_NAME} | $GITHUB_WORKFLOW"
 ```
 
+[Isolated Studio workers](docs/isolated-pool.md) use a separate controller, short-lived reservations and disposable VMs. Keep them separate from the SSH pool.
+
 ## Settings
 
 `open-runner.toml` in a project, or `~/.config/open-runner/config.toml` for all of them. Options on
