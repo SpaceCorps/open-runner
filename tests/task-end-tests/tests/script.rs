@@ -181,7 +181,7 @@ fn a_root_login_ends_processes_of_jobs_only() {
     fs::write(m.path("uid"), "0\n").unwrap();
     m.process(60, 1, 0, "sshd", &["sshd"], "/system.slice/ssh.service");
     m.process(61, 1, 1001, "vim", &["vim"], "/user.slice");
-    m.process(62, 1, RUNNER, "rustc", &["rustc"], "/ci.slice");
+    m.process(62, 1, RUNNER, "rustc", &["rustc"], "/ci.slice/actions.runner.x.service");
     m.process(63, 1, 0, "cargo", &["cargo"], &scope("a"));
     use Outcome::{Denied, Gone};
     // The stand-in for rtm is not root: it answers denied for all, and sudo sends for the jobs.
@@ -281,7 +281,7 @@ fn the_helpers_of_a_supervisor_stay_too() {
 #[test]
 fn a_reused_id_gets_no_signal() {
     let m = Machine::new();
-    m.process(30, 1, RUNNER, "rustc", &["rustc"], "/ci.slice");
+    m.process(30, 1, RUNNER, "rustc", &["rustc"], "/ci.slice/actions.runner.x.service");
     fs::write(m.path("reuse"), "30").unwrap();
     assert_eq!(m.end("kill", &[30]), [(30, Outcome::Gone)]);
     assert_eq!(m.log("sudo.log"), "");
@@ -319,4 +319,62 @@ fn an_old_rtm_or_none_is_said() {
         .unwrap();
     let out = String::from_utf8(out.stdout).unwrap();
     assert!(matches!(reply(&request, &out), Reply::Missing(_)), "{out}");
+}
+
+#[test]
+fn not_everything_of_the_runners_user_is_a_job() {
+    let m = Machine::new();
+    // Its own session, and a runner started by hand: neither is a job.
+    let session = "/user.slice/user-1234.slice/user@1234.service/init.scope";
+    m.process(
+        80,
+        1,
+        RUNNER,
+        "systemd",
+        &["/usr/lib/systemd/systemd", "--user"],
+        session,
+    );
+    m.process(81, 80, RUNNER, "(sd-pam)", &["(sd-pam)"], session);
+    let login = "/user.slice/user-1234.slice/session-1.scope";
+    m.process(82, 1, RUNNER, "run.sh", &["/bin/bash", "./run.sh"], login);
+    m.process(
+        83,
+        82,
+        RUNNER,
+        "run-helper.sh",
+        &["/bin/bash", "/opt/r/run-helper.sh"],
+        login,
+    );
+    // The runner's update of itself, and what it runs.
+    let service = "/ci.slice/actions.runner.o-r.name.service";
+    m.process(84, 1, RUNNER, "bash", &["bash", "/opt/r/_work/_update.sh"], service);
+    m.process(85, 84, RUNNER, "cp", &["cp", "-r", "bin"], service);
+    use Outcome::{Denied, Protected};
+    assert_eq!(
+        m.end("kill", &[80, 81, 82, 83, 84, 85]),
+        [
+            (80, Denied),
+            (81, Denied),
+            (82, Denied),
+            (83, Denied),
+            (84, Protected),
+            (85, Protected)
+        ]
+    );
+    assert_eq!(m.log("sudo.log"), "");
+    // A job of a runner that runs by hand: what its worker started, wherever that is.
+    m.process(
+        86,
+        83,
+        RUNNER,
+        "Runner.Worker",
+        &["/opt/r/bin/Runner.Worker", "spawnclient"],
+        login,
+    );
+    m.process(87, 86, RUNNER, "bash", &["bash", "-e", "step.sh"], login);
+    m.process(88, 87, RUNNER, "cargo", &["cargo", "test"], login);
+    // And what a job left behind in the service of its runner.
+    m.process(89, 1, RUNNER, "sccache", &["sccache"], service);
+    use Outcome::Done;
+    assert_eq!(m.end("kill", &[87, 88, 89]), [(87, Done), (88, Done), (89, Done)]);
 }

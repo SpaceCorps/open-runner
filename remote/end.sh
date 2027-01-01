@@ -3,10 +3,10 @@
 #
 # Each process is first ended by "rtm kill" as the user that Open Runner logs in as. Only where the system does not
 # permit that, and the process is one of a job, is that one signal sent with "sudo -n". A job's process is one in the
-# container of an Open Runner job, or one in no container of the user of the GitHub runners. Where Open Runner logs in as
-# root, nothing but a process of a job is ended at all. Never ended: process 1, this shell and all
-# that runs it (the web server among them), Open Runner itself, the supervisors of jobs and what they
-# started, and the supervisors of GitHub runners.
+# container of an Open Runner job, or one in no container of the user of the GitHub runners that is in the service of a
+# runner or was started by a Runner.Worker. Where Open Runner logs in as root, nothing but a process of a job is ended at
+# all. Never ended: process 1, this shell and all that runs it (the web server among them), Open Runner itself, the
+# supervisors of jobs and what they started, and the services of GitHub runners and their updates of themselves.
 #
 # It prints lines for the task-end crate: "name PID NAME", "own PID START OUTCOME MESSAGE" for what it decided itself,
 # and "rtm JSON" for what rtm answered.
@@ -56,13 +56,19 @@ supervisor() (
     a=$(arguments "$1")
     printf '%s\n' "$a" | grep -qE '(^|/)supervise\.sh$' && printf '%s\n' "$a" | grep -qE '/\.open-runner(-worker)?/jobs/'
 )
+# Whether the program of process $1, or the script it runs, fits $2.
+runs() { arguments "$1" | head -n 2 | grep -qE "(^|/)($2)\$"; }
+updater() { runs "$1" '_work/_update\.sh'; }
+worker() { runs "$1" 'Runner\.Worker'; }
 
-# A supervisor, or anything one started, however deep: the client of the job's container, and the disk checks and
-# clean-ups with the "timeout" and Docker calls under them.
-under_supervisor() (
+# Whether $1 fits one of the tests $2..., or anything that started it does, however deep.
+under() (
     p=$1
+    shift
     while [ "${p:-0}" -gt 1 ]; do
-        ! supervisor "$p" || exit 0
+        for is; do
+            ! "$is" "$p" || exit 0
+        done
         p=$(parent "$p")
     done
     exit 1
@@ -73,8 +79,10 @@ protected() {
     # The rest runs on the machine itself: what a job runs in its container is the job's.
     [ -z "$(container "$1")" ] || return 1
     [ "$(cat "$proc/$1/comm" 2>/dev/null)" != open-runner ] || return 0
-    ! under_supervisor "$1" || return 0
-    arguments "$1" | head -n 2 | grep -qE '(^|/)(Runner\.Listener|Runner\.Worker|RunnerService\.js|runsvc\.sh)$'
+    # A supervisor, or anything one started: the client of the job's container, and the disk checks and clean-ups with
+    # the "timeout" and Docker calls under them. The same for a runner that updates itself.
+    ! under "$1" supervisor updater || return 0
+    runs "$1" 'Runner\.Listener|Runner\.Worker|RunnerService\.js|runsvc\.sh'
 }
 
 of_a_job() {
@@ -88,7 +96,11 @@ of_a_job() {
     fi
     uid=$(id -u "$runner_user" 2>/dev/null) || return 1
     # All four: real, effective, saved and file system. A program that sudo made root is not the runner's.
-    [ "$(sed -n 's/^Uid:[[:space:]]*//p' "$proc/$1/status" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/ $//')" = "$uid $uid $uid $uid" ]
+    [ "$(sed -n 's/^Uid:[[:space:]]*//p' "$proc/$1/status" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/ $//')" = "$uid $uid $uid $uid" ] ||
+        return 1
+    # Not all of that user's is a job: its own systemd and its logins are not. What a job leaves behind stays in the
+    # cgroup of its runner's service. A runner started by hand has none: there it is what its worker started.
+    grep -qE '/actions\.runner\.[^/]+\.service(/|$)' "$proc/$1/cgroup" 2>/dev/null || under "$1" worker
 }
 
 # As root, rtm itself could end anything, so the limit to jobs holds for it as well.
