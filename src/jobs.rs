@@ -172,7 +172,7 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
         !spec.compress_upload || matches!(source, Source::Folder(_)),
         "--compress-upload requires a local source folder"
     );
-    let id = new_id();
+    let id = new_id(matches!(source, Source::Folder(_)));
     let (folder, commit) = match source {
         Source::Folder(path) => (Some(*path), ""),
         Source::Commit(commit) => (None, *commit),
@@ -265,6 +265,9 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
         meta.push_str(&format!("MAX_QUEUED={max}\n"));
     }
 
+    if folder.is_some() {
+        eprintln!("open-runner: receiving source for {id}");
+    }
     let sent = upload::send(
         host,
         &id,
@@ -455,8 +458,17 @@ impl Worker {
 }
 
 /// The box itself. The memory of queued jobs is not in `jobs_mb`.
+#[derive(Debug, Serialize)]
+pub struct UploadReceipt {
+    pub id: String,
+    pub state: String,
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Machine {
+    /// Unadmitted folder uploads observed separately from job reservations.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uploads: Vec<UploadReceipt>,
     pub name: String,
     pub workers: Vec<Worker>,
     pub now: u64,
@@ -499,9 +511,25 @@ fn parse_overview(text: &str) -> Overview {
         job.phases = phases.remove(&job.id).unwrap_or_default();
     }
     let mut m = Machine::default();
+    let mut uploads = std::collections::BTreeMap::new();
     for (key, value) in head.lines().filter_map(|l| l.split_once(' ')) {
         let n = value.parse().unwrap_or(0);
         match key {
+            "upload" => {
+                if let Some((id, state)) = value.split_once(' ')
+                    && !id.is_empty()
+                    && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
+                    && matches!(state, "receiving" | "interrupted" | "unknown" | "received")
+                {
+                    uploads.insert(
+                        id.to_string(),
+                        UploadReceipt {
+                            id: id.into(),
+                            state: state.into(),
+                        },
+                    );
+                }
+            }
             "worker" => {
                 if let Some(worker) = Worker::parse(value) {
                     m.workers.push(worker);
@@ -524,6 +552,7 @@ fn parse_overview(text: &str) -> Overview {
             _ => {}
         }
     }
+    m.uploads = uploads.into_values().collect();
     if m.cpu_busy_1m.is_none() || m.cpu_window_s.is_none() || m.cpu_busy_1m.is_some_and(|v| v > m.threads as f64) {
         m.cpu_busy_1m = None;
         m.cpu_window_s = None;
@@ -653,10 +682,15 @@ fn cache_place(path: &str, origin: &Origin) -> String {
     }
 }
 
-fn new_id() -> String {
+fn new_id(folder: bool) -> String {
     use std::hash::{BuildHasher, Hasher, RandomState};
-    let random = RandomState::new().build_hasher().finish() as u16;
-    format!("{}-{random:04x}", jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S"))
+    let random = RandomState::new().build_hasher().finish();
+    let time = jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S");
+    if folder {
+        format!("{time}-{random:016x}")
+    } else {
+        format!("{time}-{:04x}", random as u16)
+    }
 }
 
 fn env_file<'a>(vars: impl Iterator<Item = &'a String>) -> Result<String> {
@@ -683,6 +717,30 @@ fn env_file<'a>(vars: impl Iterator<Item = &'a String>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_folder_ids_are_disjoint_from_legacy_sender_ids() {
+        let folder = new_id(true);
+        let legacy = new_id(false);
+        assert_eq!(folder.rsplit_once('-').unwrap().1.len(), 16);
+        assert_eq!(legacy.rsplit_once('-').unwrap().1.len(), 4);
+        assert!(check_id(&folder).is_ok() && check_id(&legacy).is_ok());
+    }
+
+    #[test]
+    fn unadmitted_uploads_are_separate_from_jobs_and_reservations() {
+        let o = parse_overview(
+            "name box\nupload 20270101-120000-000000000000abcd receiving\nupload 20270101-120001-000000000000abcd interrupted\nupload 20270101-120002-000000000000abcd receiving\nupload 20270101-120002-000000000000abcd received\nupload bad/path receiving\nupload 20270101-120003-000000000000abcd fabricated\n\n",
+        );
+        assert_eq!(o.machine.uploads.len(), 3);
+        assert_eq!(o.machine.uploads[0].state, "receiving");
+        assert_eq!(o.machine.uploads[1].state, "interrupted");
+        assert_eq!(o.machine.uploads[2].state, "received");
+        assert!(o.jobs.is_empty());
+        assert_eq!(o.machine.jobs_mb, 0);
+        let old = parse_overview("name legacy\n\n");
+        assert!(old.machine.uploads.is_empty());
+    }
 
     #[test]
     fn rolling_cpu_status_is_optional_and_not_load_or_reservations() {

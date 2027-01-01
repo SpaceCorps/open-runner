@@ -46,6 +46,9 @@ pub fn send(
 ) -> Result<Sent> {
     let started = Instant::now();
     let script = if folder.is_some() {
+        // Check the actual host/filesystems before packing any source, without installing tools.
+        ended(host.command(&preflight_script()).stdin(Stdio::null()).status()?)
+            .context("source upload requires Python3 and atomic Linux no-replace rename")?;
         receive_script(id)
     } else {
         // A repository job sends only its metadata here, not the checkout. Do not label it as
@@ -64,6 +67,7 @@ pub fn send(
         folder,
         with_git,
         extra,
+        folder.is_some(),
     );
     // When the box refuses, writing fails as well: the box's own answer says more.
     ended(child.wait()?).context("could not send the folder")?;
@@ -72,21 +76,39 @@ pub fn send(
     Ok(sent)
 }
 
-fn receive_script(id: &str) -> String {
-    // Host-local monotonic receipt: never compare clocks across machines. Missing or invalid
-    // timing data must not prevent a successful extraction, or claim a completed phase.
+fn preflight_script() -> String {
     format!(
-        r#"umask 077; d="$HOME/.open-runner/jobs/{id}";
-start=$(awk '{{print int($1); exit}}' /proc/uptime 2>/dev/null) || start=;
-mkdir -p "$d/work" && tar -xf - -C "$d" && chmod 755 "$d/work" || exit $?;
-end=$(awk '{{print int($1); exit}}' /proc/uptime 2>/dev/null) || end=;
-case "$start" in ''|*[!0-9]*) exit 0;; esac;
-case "$end" in ''|*[!0-9]*) exit 0;; esac;
-if [ "$end" -ge "$start" ]; then printf 'source_receive_s\t%s\n' "$((end - start))" >> "$d/phases" || :; fi"#
+        "umask 077; root=\"$HOME/.open-runner\"; \
+         command -v python3 >/dev/null && command -v flock >/dev/null && \
+         mkdir -p \"$root/uploads\" \"$root/jobs\" && [ ! -L \"$root/uploads\" ] || exit 1;\n{}\natomic_upload check \"$root\"",
+        include_str!("../remote/atomic-upload.sh")
     )
 }
 
-fn pack(out: impl Write, folder: Option<&Path>, with_git: bool, extra: &[(&str, &str)]) -> Result<Sent> {
+fn receive_script(id: &str) -> String {
+    format!(
+        "root=\"$HOME/.open-runner\"; id={};\n{}\n{}\n{}",
+        crate::remote::quote(id),
+        include_str!("../remote/uploads.sh"),
+        include_str!("../remote/atomic-upload.sh"),
+        include_str!("../remote/receive.sh")
+    )
+}
+
+fn pack(
+    out: impl Write,
+    folder: Option<&Path>,
+    with_git: bool,
+    extra: &[(&str, &str)],
+    complete: bool,
+) -> Result<Sent> {
+    ensure!(
+        extra.iter().all(|(name, _)| {
+            let path = Path::new(name);
+            path.components().count() == 1 && path.file_name() == Some(path.as_os_str()) && *name != "source-complete"
+        }),
+        "source-complete is reserved for the upload receipt"
+    );
     let mut tar = tar::Builder::new(Counted { inner: out, bytes: 0 });
     tar.follow_symlinks(false);
     let mut sent = Sent::default();
@@ -114,6 +136,14 @@ fn pack(out: impl Write, folder: Option<&Path>, with_git: bool, extra: &[(&str, 
                 sent.bytes += meta.len();
             }
         }
+    }
+    if complete {
+        let marker = b"open-runner-source-v1\n";
+        let mut h = tar::Header::new_gnu();
+        h.set_size(marker.len() as u64);
+        h.set_mode(0o600);
+        h.set_cksum();
+        tar.append_data(&mut h, "source-complete", &marker[..])?;
     }
     let mut counted = tar.into_inner()?;
     counted.flush()?;
@@ -195,19 +225,27 @@ mod tests {
     #[test]
     fn completed_receipt_is_recorded_in_an_isolated_home() {
         let home = tempfile::tempdir().unwrap();
+        assert!(
+            Command::new("sh")
+                .args(["-c", &preflight_script()])
+                .env("HOME", home.path())
+                .status()
+                .unwrap()
+                .success()
+        );
         let source = tempfile::tempdir().unwrap();
         std::fs::write(source.path().join("file.txt"), b"tiny source").unwrap();
         let mut bytes = Vec::new();
-        pack(&mut bytes, Some(source.path()), false, &[("meta", "metadata")]).unwrap();
+        pack(&mut bytes, Some(source.path()), false, &[("meta", "metadata")], true).unwrap();
         let mut child = Command::new("sh")
-            .args(["-c", &receive_script("fixture-job")])
+            .args(["-c", &receive_script("20270101-120000-0123456789abcdef")])
             .env("HOME", home.path())
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
         child.stdin.take().unwrap().write_all(&bytes).unwrap();
         assert!(child.wait().unwrap().success());
-        let job = home.path().join(".open-runner/jobs/fixture-job");
+        let job = home.path().join(".open-runner/jobs/20270101-120000-0123456789abcdef");
         assert_eq!(std::fs::read(job.join("work/file.txt")).unwrap(), b"tiny source");
         let phase = std::fs::read_to_string(job.join("phases")).unwrap();
         assert!(
@@ -225,7 +263,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("file.txt"), b"ordinary source").unwrap();
         let mut bytes = Vec::new();
-        let sent = pack(&mut bytes, Some(dir.path()), false, &[("meta", "metadata")]).unwrap();
+        let sent = pack(&mut bytes, Some(dir.path()), false, &[("meta", "metadata")], false).unwrap();
         assert_eq!(sent.files, 1);
         assert_eq!(sent.bytes, b"ordinary source".len() as u64);
         assert_eq!(sent.tar_bytes, bytes.len() as u64);
@@ -259,7 +297,7 @@ mod tests {
         std::fs::write(dir.path().join(".gitignore"), "target\n.env\n").unwrap();
         let names = |git| {
             let mut buf = Vec::new();
-            pack(&mut buf, Some(dir.path()), git, &[("meta", "m")]).unwrap();
+            pack(&mut buf, Some(dir.path()), git, &[("meta", "m")], false).unwrap();
             let mut names: Vec<String> = tar::Archive::new(&buf[..])
                 .entries()
                 .unwrap()

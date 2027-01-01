@@ -27,6 +27,7 @@ const CTL: &str = concat!(
     "task_end=$(cat <<'OPEN_RUNNER_END'\n",
     include_str!("../remote/end.sh"),
     "OPEN_RUNNER_END\n)\n",
+    include_str!("../remote/uploads.sh"),
     include_str!("../remote/ctl.sh"),
 );
 
@@ -36,6 +37,7 @@ pub const WORKER_CTL: &str = concat!(
     include_str!("../remote/cache.sh"),
     include_str!("../remote/cpu.sh"),
     include_str!("../remote/pool.sh"),
+    include_str!("../remote/uploads.sh"),
     include_str!("../remote/ctl.sh"),
 );
 
