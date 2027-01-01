@@ -38,6 +38,28 @@ async function read(ports) {
   return { text };
 }
 
+/** Carries out one request of the app to end processes, and tells it what became of them. */
+async function end(app, request) {
+  const { id, action, processes } = JSON.parse(request);
+  try {
+    const answer = await fetch(`/api/tasks/${encodeURIComponent(machine)}/end`, {
+      method: "POST",
+      headers: { "X-Open-Runner": "1" },
+      body: JSON.stringify({ action, processes }),
+    });
+    const text = await answer.text();
+    if (answer.ok) return app.ended(id, text);
+    // A proxy's error page is not JSON.
+    let message;
+    try {
+      ({ message } = JSON.parse(text));
+    } catch {}
+    app.endFailed(id, message ?? `The server answered with error ${answer.status}`);
+  } catch (error) {
+    app.endFailed(id, error instanceof Error ? error.message : String(error));
+  }
+}
+
 /** Copies over plain http, where a browser offers no clipboard. The click that asked for it is moments old. */
 function copy(text) {
   const box = document.createElement("textarea");
@@ -55,6 +77,7 @@ async function main() {
   await init({ module_or_path: `${folder}/rtm_web_bg.wasm.gz` });
   const app = await TaskManager.start(canvas, INTERVAL);
   note.hidden = true;
+  app.allowEnding();
 
   let last = -Infinity;
   let busy = false;
@@ -64,6 +87,7 @@ async function main() {
     if (crashed) return say(`The task manager stopped: ${crashed}`);
     const copied = app.copied();
     if (copied !== undefined) copy(copied);
+    for (let next; (next = app.ending()) !== undefined;) void end(app, next);
     const wanted = JSON.parse(app.wanted());
     asked ||= wanted.now;
     const due = !wanted.paused && performance.now() - last >= wanted.interval;

@@ -13,10 +13,12 @@ members = [
     "crates/obop-metrics",
     "crates/package-cache",
     "crates/projects",
+    "crates/task-end",
     "tests/box-names-tests",
     "tests/obop-metrics-tests",
     "tests/package-cache-tests",
     "tests/projects-tests",
+    "tests/task-end-tests",
 ]
 
 [dependencies]
@@ -38,6 +40,7 @@ projects = { path = "crates/projects" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tar = { version = "0.4", default-features = false }
+task-end = { path = "crates/task-end" }
 tempfile = "3"
 tiny_http = { version = "0.12", default-features = false }
 toml = "0.9"

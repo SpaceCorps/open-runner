@@ -319,8 +319,8 @@ HTTP: don't put it on the open internet.
 
 **Task Manager** in the sidebar is [RustTaskManager](https://github.com/SpaceCorps/RustTaskManager) itself, for the box
 and for each registered worker: its own interface, compiled to WebAssembly, with its Processes, Performance, History,
-Ports, Users, Details and Settings pages. The machine is read every two seconds (the speed is in its Settings) while the
-page is visible. It only reads: ending, suspending and reprioritizing processes and starting programs are greyed out.
+Ports, Users, Details and Settings pages (on Linux, Performance also shows each GPU). The machine is read every two seconds (the speed is in its Settings) while the
+page is visible. It can end processes (see below); suspending, reprioritizing and starting programs are not offered.
 History starts when you open the page, and program icons are the generic one. Each machine needs RustTaskManager's
 command line tool, installed once for the user Open Runner logs in as (Rust 1.95 or newer), and `gzip`:
 
@@ -330,6 +330,18 @@ cargo install --locked --git https://github.com/SpaceCorps/RustTaskManager rtm-c
 
 That user is not root, so disk use of other users' processes, and who owns their ports, show as a dash. Command lines
 are shown as they are (the first 2048 characters), including any secret that a program was given as an argument.
+
+**Anyone signed in to the web page can end processes of jobs, with `sudo` where needed.** End task, End task at once
+and End process tree first signal as the user Open Runner logs in as. Where that is not permitted, `sudo -n` sends that
+one signal, and only to a process of a job: one in the container of an Open Runner job, or one of the user `ghrunner`
+(the GitHub runners) that is in no container and belongs to a runner's `actions.runner.*.service` or was started by a
+`Runner.Worker`. Where Open Runner logs in as root, only processes of jobs can be ended. Other system services, root processes and other users' processes are answered "not permitted".
+Never ended: process 1, the web server and what runs it, Open Runner itself, the supervisors of jobs and what they
+started, such as their disk checks, and the GitHub
+runner's `Runner.Listener`, `Runner.Worker`, service scripts and updates of itself. Without passwordless `sudo`, only that user's own
+processes can be ended. A process is named by its ID and start time, so a reused ID is left alone. Each request is
+written to the web server's output (the journal, under systemd) with time, ID, name and outcome. Ending needs a new
+enough `rtm` on each machine; repeat the command above with `--force` to update it.
 
 The interface is built from the commit in `web/taskmanager.rev`. To take a newer one, put it there and run
 `scripts/taskmanager.sh` (needs Docker), then `pnpm build` in `web/`. The result is committed, about 2 MB compressed,
