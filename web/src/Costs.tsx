@@ -201,6 +201,8 @@ export function Costs() {
       </div>
 
       <CostGraph
+        // The lines of organizations and of projects are not the same, even where their names are.
+        key={view}
         jobs={jobs}
         unit={unit}
         day={date}
