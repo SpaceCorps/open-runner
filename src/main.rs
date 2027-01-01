@@ -245,6 +245,9 @@ struct RunArgs {
     /// Send .git as well
     #[arg(long, conflicts_with = "repo")]
     git: bool,
+    /// Ask SSH to compress the folder upload (only for source without secrets)
+    #[arg(long, conflicts_with_all = ["repo", "git", "env"])]
+    compress_upload: bool,
     /// Start the job and return at once
     #[arg(short, long)]
     detach: bool,
@@ -465,6 +468,7 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
         cache: args.cache,
         env: env.collect::<Result<_>>()?,
         git: args.git,
+        compress_upload: args.compress_upload,
         keep_work: args.keep_work,
         command: args.command,
     };
@@ -502,6 +506,17 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
                 "open-runner: {id} ({} files, {:.1} MB sent)",
                 sent.files,
                 sent.bytes as f64 / 1e6
+            );
+            eprintln!(
+                "open-runner: upload {:.3}s ({:.1} MB raw tar, {}{})",
+                sent.elapsed_ms as f64 / 1000.0,
+                sent.tar_bytes as f64 / 1e6,
+                if spec.compress_upload {
+                    "SSH compression requested"
+                } else {
+                    "default transport"
+                },
+                "; not on-wire bytes"
             )
         }
     }

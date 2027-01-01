@@ -3,6 +3,7 @@
 # lib.sh goes in front of this file.
 cd "$1" || exit 1
 MAX_QUEUED=
+COMPRESS_UPLOAD=0
 . ./meta
 job=$PWD
 project=$root/projects/$PROJECT
