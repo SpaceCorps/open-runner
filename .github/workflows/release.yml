@@ -86,8 +86,9 @@ jobs:
           import tarfile
           required = {
               "Cargo.toml", "Cargo.lock", "build.rs",
-              "crates/obop-metrics/Cargo.toml", "crates/package-cache/Cargo.toml",
-              "tests/obop-metrics-tests/Cargo.toml", "tests/package-cache-tests/Cargo.toml",
+              "crates/box-names/Cargo.toml", "crates/obop-metrics/Cargo.toml", "crates/package-cache/Cargo.toml",
+              "tests/box-names-tests/Cargo.toml", "tests/obop-metrics-tests/Cargo.toml",
+              "tests/package-cache-tests/Cargo.toml",
               "remote/cpu.sh", "web/dist/index.html", "web/src/pricing-cases.json",
           }
           with tarfile.open("mac-source.tar.gz", "r:gz") as archive:

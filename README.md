@@ -174,7 +174,8 @@ open-runner clean --docker                                       # images and bu
 
 The limit counts everything on the box that belongs to the repository: its copy, its caches, and the folders, logs and
 results of its jobs. When a job starts and more than 80 % is in use, Open Runner makes room: first the folders of ended
-jobs go, then the caches, then the logs and results of ended jobs, oldest first. While a job runs only leftovers of other
+jobs go, then the caches of folders that no running job builds in (see [Caches](#caches)), then all caches, then the
+logs and results of ended jobs, oldest first. While a job runs only leftovers of other
 jobs go, and if it still doesn't fit, the job is stopped as `disk-full`.
 
 Disk accounting runs in an independent bounded probe, so an unresponsive Docker daemon or file walk
@@ -183,7 +184,15 @@ without verified disk usage for 60 seconds is stopped fail-closed; if Docker doe
 stop, its reservation stays until the attached job actually exits. Optional teardown has a bounded
 deadline; failed cleanup is logged and left for a later safe sweep.
 
-A folder you send has a limit too, under the folder's name: 100 GB until you change it with `repo set`.
+A folder you send belongs to its GitHub repository (of the remote `origin`, or the first one on GitHub), also from a
+subfolder or a linked worktree: all of them share one entry `owner--name`, with its limit and its download caches. A
+folder whose repository is not known, and a folder picked on the web page, goes by the folder's name. Either has a limit
+of 100 GB until you change it with `repo set`. While several jobs of one repository run, each is checked against the
+limit with what is kept and what it uses itself, not with the other running jobs' files, so together they can use more.
+A repository added with `repo add` keeps its own entry, under the name it was given.
+
+An entry that was not added with `repo add` and has no limit set disappears, caches included, once its last job is gone
+(7 days after it ended, or with `open-runner clean`), when the next job starts or `clean` runs.
 
 The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An
 address with a token in it is refused. Submodules are fetched, Git LFS files are not.
@@ -191,9 +200,9 @@ address with a token in it is refused. Submodules are fetched, Git LFS files are
 ### Measured job phases
 
 `list --json`, `list`, and the dashboard job details show completed phase receipts where available.
-Admission wait is measured after upload, including admission checks; setup covers runner-side
-preparation before launching Docker. Docker attached time includes image/startup and container
-execution. Container execution is independently reported only if Docker provides valid start and
+Admission wait is measured after upload, including admission checks but not the deletion of old
+leftovers; setup covers runner-side preparation before launching Docker. Docker attached time
+includes image/startup and container execution. Container execution is independently reported only if Docker provides valid start and
 finish timestamps. Teardown starts when the attached client exits; artifact-copy time is included
 in teardown, not additive. Remote workers report their own durations (no cross-machine clock
 subtraction), plus coordinator setup, dispatch and return. Missing/older receipts remain absent;
@@ -202,18 +211,31 @@ in history and are optionally sent as phase counters to OBOP.
 
 ## Caches
 
-A cache folder is kept between the jobs of its project. Build output (`target`) and downloaded crates stay warm
-by default while the worker has at least 10 GiB and 10% free disk; normal project limits and eviction still apply.
-When space is lower, idle build output is dropped, as are downloads available from the shared package cache.
-Use `--env OPEN_RUNNER_KEEP_BUILD=0` to explicitly discard build output after the last job, or `=1` to prefer keeping
-it (still subject to the project budget). Warm targets avoid recompiling dependencies on each sequential build.
+A cache folder is kept between the jobs of its project (build output only on request, see below). A cache inside the folder (`dist`, `.next`, `target`), and a
+`target` folder anywhere, belongs to the folder the job was sent from, so that jobs of two worktrees don't wait for each
+other or mix their results. Jobs from the web page or on an added repository share theirs.
 
-Cargo locks a shared target directory. Keep related sequential jobs on the same target, but use separate **stable**
-caches for different simultaneous Rust build/test lanes if actual logs show a target lock. For example,
+Caches outside the folder are shared by all jobs of the project, also jobs that run at once. For cargo's downloads in
+`/usr/local/cargo` Open Runner shares cargo's lock files too. rustup has no lock, and two installs into one folder can
+break it, so jobs that run at once get a toolchain cache (a folder with `rustup` in its name) each.
+
+Build output is the exception: a `target` cache (also `target-tests` and the like inside the folder), or `node_modules`
+in the folder, is deleted when the job ends, as it fills a disk fast, so the next job compiles anew. That of a folder goes
+once no job of it builds, what jobs share once no job of the project runs. Crate downloads go then too while the shared
+package cache below is in use, and stay otherwise. What a job that was cut off left behind goes when the next job starts,
+whatever its project, or with `open-runner clean`.
+
+`--env OPEN_RUNNER_KEEP_BUILD=1` keeps the build output (and those downloads), so that the next job of the folder starts
+warm. The last job of a folder to end decides for it, and the last job of the project for what jobs share. What is kept still counts against the project's limit: when a
+project nears it, the caches of folders that no running job builds in go first, the longest unused before the others,
+which is how the kept output of a deleted worktree is reclaimed. `=0` is the same as leaving it unset.
+
+Cargo locks a shared target directory. Jobs of two folders have one each. Jobs of one folder that run at once share one;
+if actual logs show a target lock, give them separate caches. For example,
 `--cache target-tests --env CARGO_TARGET_DIR=target-tests -- cargo test` versus
-`--cache target-release --env CARGO_TARGET_DIR=target-release -- cargo build --release`. This trades more disk for
-less lock contention; never assume every workload benefits. No scheduling or parallelism changes are made from a
-single CPU snapshot.
+`--cache target-release --env CARGO_TARGET_DIR=target-release -- cargo build --release`. This trades more disk for less
+lock contention; never assume every workload benefits. No scheduling or parallelism changes are made from a single CPU
+snapshot.
 
 ## Metrics to obop
 

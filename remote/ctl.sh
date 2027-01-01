@@ -321,7 +321,9 @@ case $cmd in
                 lost) docker rm -f "open-runner-${d##*/}" >/dev/null 2>&1; wipe "$d" && echo "removed ${d##*/}" ;;
                 *) wipe "$d" && echo "removed ${d##*/}" ;;
             esac
-        done ;;
+        done
+        sweep_projects
+        sweep_builds ;;
     repo-add) # name, url, limit
         name=$1
         command -v git >/dev/null || { echo "open-runner: the box has no git" >&2; exit 5; }
@@ -347,7 +349,12 @@ case $cmd in
         done ;;
     repo-set) # name, limit
         need_project "$1"
-        conf "$1" "$(url_of "$1")" "$2" ;;
+        # Under the lock, as a sweep may be deleting an entry that has no limit yet.
+        (
+            flock 8
+            need_project "$1"
+            conf "$1" "$(url_of "$1")" "$2"
+        ) 8> "$root/projects/$1/lock" ;;
     repo-clean) # name: all but the repository itself and its settings
         need_project "$1"
         busy "$1" '' && { echo "open-runner: a job of $1 is running" >&2; exit 6; }

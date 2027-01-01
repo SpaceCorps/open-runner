@@ -36,7 +36,7 @@ finalize_cleanup() {
     limit=$1
     removed=$(docker_bounded 8 rm -f "$container" 2>&1)
     rc=$?
-    if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && case "$removed" in *"No such container"*) true;; *) false;; esac; }; then
+    if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && case "$removed" in *"o such container"*) true;; *) false;; esac; }; then
         note "Docker did not confirm container cleanup; work/cache cleanup deferred"
         return 1
     fi
@@ -113,6 +113,35 @@ soften() {
     sed "/^exec 'docker' 'run' /s/'--memory=[0-9]*m' '--memory-swap=[0-9]*m'/$flags/" run.sh > run.new && mv run.new run.sh
 }
 
+# What jobs of one project share must stand being used by several at once. Called with the project's lock held.
+share_caches() {
+    # cargo locks its downloads with these two files, which lie beside the folders that are shared: shared as well,
+    # or jobs would unpack the same crate at once.
+    if grep -qE '^usr_local_cargo_(registry|git)-' caches; then
+        flags=
+        for f in .package-cache .package-cache-mutate; do
+            : >> "$project/cache/$f"
+            flags="$flags -v \"\$project/cache/$f:/usr/local/cargo/$f\""
+        done
+        sed "/^exec 'docker' 'run' /s|'--init'|'--init' $flags|" run.sh > run.new && mv run.new run.sh
+    fi
+    # rustup has no lock: two installs into one folder can break it. Each job that runs has a toolchain folder to
+    # itself, and there are as many as jobs have run at once.
+    grep -q 'rustup-' caches || return 0
+    n=0
+    taken=$(in_use "$PROJECT" "$job" | while IFS= read -r d; do cat "$d/slot" 2>/dev/null; done)
+    while printf '%s\n' "$taken" | grep -qx "$n"; do n=$((n + 1)); done
+    echo "$n" > slot
+    [ "$n" -gt 0 ] || return 0
+    while IFS= read -r c; do
+        case $c in
+            *rustup-*)
+                mkdir -p "$project/cache/$c.$n"
+                sed "/^exec 'docker' 'run' /s|/cache/$c\"|/cache/$c.$n\"|" run.sh > run.new && mv run.new run.sh ;;
+        esac
+    done < caches
+}
+
 # Packages come from the shared cache when one is set and answers as the job starts, and from the public registries as
 # before when not. Lock files stay the same either way. cargo gets a config file above /work, which a project's own
 # settings win over; pnpm a variable that npm does not read, and npm's only in a folder that pnpm locked. Say no for a
@@ -142,7 +171,6 @@ use_cache() {
 }
 
 : >> log
-phase_entered=$(monotonic_seconds)
 echo "$$ $boot" > pid
 # A worker is sent the address with the job; here it is the box's setting.
 [ "${2:-}" = worker ] || { cat "$root/package_cache" 2>/dev/null || :; } > cache_url
@@ -153,6 +181,10 @@ echo "$$ $boot" > pid
 find "$root/jobs" -mindepth 2 -maxdepth 2 -name exit -mtime +7 2>/dev/null | while read -r f; do [ -f "${f%/exit}/.cleanup-pending" ] || wipe "${f%/exit}"; done
 # The work folders of jobs that could not drop theirs (cut off, or sent by an older open-runner) go here.
 sweep_work
+sweep_projects
+sweep_builds
+# Deleting old leftovers is no part of the wait for admission.
+phase_entered=$(monotonic_seconds)
 
 if [ "${2:-}" = worker ]; then
     # The coordinator already reserved the resources and supplied a checkout.
@@ -196,7 +228,9 @@ limit=$(limit_mb "$PROJECT")
     make_room "$PROJECT" $((limit * 8 / 10)) "$job" caches | sed 's/^/open-runner: /' >> log
     # The folders for the caches, made by us and not by Docker, so that they are ours.
     [ ! -s address ] || exit 0
+    mkdir -p "$project/cache"
     while IFS= read -r c; do mkdir -p "$project/cache/$c"; done < caches
+    share_caches
 ) 8> "$project/lock"
 
 if [ -n "$COMMIT" ]; then

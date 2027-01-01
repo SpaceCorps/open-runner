@@ -10,6 +10,8 @@ use crate::origin::{self, Origin};
 use crate::remote::{self, Host, quote};
 use crate::upload::{self, Sent};
 
+pub use box_names::{folder_project, project_name};
+
 /// What the person asked for, on the command line or in the web page. Whatever is missing comes from the settings.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -192,7 +194,8 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
     }
     script.push_str(" -v \"$PWD/work:/work\"");
     for path in &spec.caches {
-        script.push_str(&format!(" -v \"$project/cache/{}\":{}", cache_key(path), quote(path)));
+        let place = cache_place(path, origin);
+        script.push_str(&format!(" -v \"$project/cache/{place}\":{}", quote(path)));
     }
     script.push(' ');
     script.push_str(&quote(&spec.image));
@@ -261,7 +264,7 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
                 &spec
                     .caches
                     .iter()
-                    .map(|c| format!("{}\n", cache_key(c)))
+                    .map(|c| format!("{}\n", cache_place(c, origin)))
                     .collect::<String>(),
             ),
             ("supervise.sh", remote::SUPERVISE),
@@ -619,22 +622,18 @@ fn cache_key(path: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    // FNV-1a of the path keeps two paths apart that read the same once cleaned.
-    let hash = path.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-    });
-    format!("{}-{:08x}", safe.trim_matches('_'), hash as u32)
+    // A hash of the path keeps two paths apart that read the same once cleaned.
+    format!("{}-{:08x}", safe.trim_matches('_'), box_names::hash(path) as u32)
 }
 
-/// A name that is safe as a folder on the box.
-pub fn project_name(name: &str) -> String {
-    let name = name.to_lowercase();
-    let safe: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    let safe = safe.trim_matches('-');
-    if safe.is_empty() { "folder".into() } else { safe.into() }
+/// Where a cache is among the project's caches. A job from a folder has its own for what is made from that folder.
+fn cache_place(path: &str, origin: &Origin) -> String {
+    if !origin.folder.is_empty() && box_names::is_per_folder(path) {
+        let folder = box_names::build_folder(&origin.sender, &origin.folder);
+        format!("{folder}/{}", cache_key(path))
+    } else {
+        cache_key(path)
+    }
 }
 
 fn new_id() -> String {

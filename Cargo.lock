@@ -125,6 +125,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "box-names"
+version = "0.1.0"
+
+[[package]]
+name = "box-names-tests"
+version = "0.1.0"
+dependencies = [
+ "box-names",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -562,6 +573,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "blake2",
+ "box-names",
  "clap",
  "ctrlc",
  "form_urlencoded",

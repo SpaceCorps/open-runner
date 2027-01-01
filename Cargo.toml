@@ -8,12 +8,20 @@ repository = "https://github.com/SpaceCorps/open-runner"
 description = "Run builds, tests and other jobs on your own machine, with limits, a queue, a command line and a web page."
 
 [workspace]
-members = ["crates/obop-metrics", "crates/package-cache", "tests/obop-metrics-tests", "tests/package-cache-tests"]
+members = [
+    "crates/box-names",
+    "crates/obop-metrics",
+    "crates/package-cache",
+    "tests/box-names-tests",
+    "tests/obop-metrics-tests",
+    "tests/package-cache-tests",
+]
 
 [dependencies]
 anyhow = "1"
 argon2 = "0.5"
 blake2 = "0.10"
+box-names = { path = "crates/box-names" }
 clap = { version = "4", features = ["derive", "env"] }
 ctrlc = { version = "3", features = ["termination"] }
 form_urlencoded = "1"

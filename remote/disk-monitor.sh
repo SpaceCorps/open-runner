@@ -5,14 +5,25 @@ docker_bounded() { seconds=$1; shift; timeout -k 2s "${seconds}s" docker "$@"; }
 monotonic_seconds() { awk '{print int($1); exit}' /proc/uptime 2>/dev/null || date +%s; }
 uint() { case "$1" in ''|*[!0-9]*) return 1;; *) return 0;; esac; }
 
-# Strict project walk unlike the display-only project_mb: a partial/error result must never
-# turn into zero bytes and permit a job to exceed its disk budget.
-project_mb_strict() (
+# kept_mb for the kill decision, unlike the display-only project_mb: a partial/error result must never turn into zero
+# bytes and permit a job to exceed its disk budget. One walk: du counts a file once, so what other running jobs use is
+# listed first, is then left out of the project's folder, and is not added up.
+kept_mb_strict() (
     paths=$(mktemp "$job/.disk-paths.XXXXXXXX") || exit 1
-    trap 'rm -f -- "$paths"' EXIT HUP INT TERM
-    { printf '%s\n' "$root/projects/$1"; jobs_of "$1"; } | tr '\n' '\0' > "$paths" || exit 1
+    theirs=$(mktemp "$job/.disk-theirs.XXXXXXXX") || exit 1
+    trap 'rm -f -- "$paths" "$theirs"' EXIT HUP INT TERM
+    mine=$(build_of "$2")
+    others "$1" "$2" | while IFS= read -r d; do
+        printf '%s\n' "$d"
+        f=$(building_of "$d")
+        [ -z "$f" ] || [ "$f" = "$mine" ] || [ ! -d "$root/projects/$1/cache/$f" ] || printf '%s\n' "$root/projects/$1/cache/$f"
+    done > "$theirs"
+    { command cat "$theirs"; printf '%s\n' "$root/projects/$1"; jobs_of "$1"; } | tr '\n' '\0' > "$paths" || exit 1
     measured=$(LC_ALL=C du -scm --files0-from="$paths" 2>/dev/null) || exit 1
-    printf '%s\n' "$measured" | awk 'END {if ($1 !~ /^[0-9]+$/ || $2 != "total") exit 1; print $1}'
+    printf '%s\n' "$measured" | awk -F '\t' 'FILENAME == ARGV[1] { skip[$0] = 1; next }
+        $2 == "total" { total = $1; next }
+        $2 in skip { other += $1 }
+        END { if (total !~ /^[0-9]+$/) exit 1; print (total > other ? total - other : 0) }' "$theirs" -
 )
 
 # Invoked in a disposable, externally time-bounded supervisor subprocess; stdout is only
@@ -23,7 +34,7 @@ disk_snapshot() {
     uint "$layer" || return 1
     own=$(LC_ALL=C du -sm . 2>/dev/null) || return 1
     own=$(printf '%s\n' "$own" | awk 'NR==1 {if ($1 !~ /^[0-9]+$/) exit 1; print $1}') || return 1
-    total=$(project_mb_strict "$PROJECT") || return 1
+    total=$(kept_mb_strict "$PROJECT" "$job") || return 1
     uint "$own" && uint "$total" || return 1
     # Round writable layer size upwards; du already reports full MB.
     layer_mb=$((layer / 1048576 + (layer % 1048576 != 0)))
@@ -32,7 +43,7 @@ disk_snapshot() {
         # Keep the running job/cache; clean only ended jobs under the project lock. The outer
         # deadline bounds lock wait, any slow du/wipe here, and the final strictly checked walk.
         (flock 8; make_room "$PROJECT" "$limit" "$job" keep | sed 's/^/open-runner: /' >> log) 8> "$project/lock" || return 1
-        total=$(project_mb_strict "$PROJECT") || return 1
+        total=$(kept_mb_strict "$PROJECT" "$job") || return 1
         uint "$total" || return 1
         total=$((total + layer_mb))
     fi

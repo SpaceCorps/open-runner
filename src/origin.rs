@@ -1,5 +1,5 @@
-//! Where a job was sent from: the computer, the folder, and the GitHub repository that folder belongs to. It is only
-//! for people to read: what a job's caches and limits go by is its project's name.
+//! Where a job was sent from: the computer, the folder, and the GitHub repository that folder belongs to. The
+//! repository names the job's project, which its caches and limits go by.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
