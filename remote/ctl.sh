@@ -43,6 +43,7 @@ list() {
             printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$now" "$(cat "$d/exit" 2>/dev/null)" \
                 "$(cat "$d/started" 2>/dev/null)" "$(cat "$d/ended" 2>/dev/null)" "$CPU" "$MEM_MB" "$DISK_MB" "$TIMEOUT" "$PRIORITY" \
                 "$IMAGE" "$PROJECT" "$COMMIT" "$(cat "$d/worker" 2>/dev/null)" "${WANT_OS:-any}" "${WANT_ARCH:-any}" "${WANT_WORKER:-any}" "$SOURCE" "$FOLDER" "$REPOSITORY" "$because" "$TITLE"
+            phase_records "$d" "$ID"
         )
     done
 }
@@ -52,11 +53,15 @@ box() {
     echo "now $(date +%s)"
     echo "threads $(nproc)"
     echo "load $(cut -d' ' -f1 /proc/loadavg)"
-    # The threads that compute right now. The load above also counts those that wait for the disk.
-    { grep '^cpu ' /proc/stat; sleep 0.2; grep '^cpu ' /proc/stat; } | awk -v threads="$(nproc)" '
-        { all = 0; for (i = 2; i <= 9; i++) all += $i; idle = $5 + $6 }
-        NR == 1 { all0 = all; idle0 = idle }
-        NR == 2 && all > all0 { printf "cpu_busy %.1f\n", threads * (1 - (idle - idle0) / (all - all0)) }'
+    # The actual busy threads over up to the last minute, separate from runnable/IO-wait load.
+    if sample=$(cpu_sample); then
+        reading=$(cpu_record "$root/cpu-history-local" $sample)
+        if [ -n "$reading" ]; then
+            set -- $reading
+            echo "cpu_busy_1m $1"
+            echo "cpu_window_s $2"
+        fi
+    fi
     # The part of the last 10 seconds in which every task that wanted to run waited for the disk.
     awk '/^full/ { sub("avg10=", "", $2); printf "disk_wait %d\n", $2 }' /proc/pressure/io 2>/dev/null
     awk '/^MemTotal/ { print "mem_mb", int($2 / 1024) } /^MemAvailable/ { print "mem_free_mb", int($2 / 1024) }' /proc/meminfo
@@ -142,7 +147,7 @@ collect_history() {
     mkdir -p "$root/history"
     for d in "$jobs"/*/; do
         d=${d%/}
-        [ -f "$d/meta" ] && [ ! -f "$root/history/${d##*/}" ] && ended "$d" && remember "$d"
+        [ -f "$d/meta" ] && ! recorded "$d" && ended "$d" && remember "$d"
     done
     since=@0
     [ ! -f "$root/history/.collected" ] || since=@$(($(stat -c %Y "$root/history/.collected") - 86400))
@@ -168,6 +173,7 @@ collect_history() {
     rm -f "$root/history/.row"
     touch -d "@$now" "$root/history/.collected"
     find "$root/history" -maxdepth 1 -type f ! -name '.*' -exec cat {} + | tr '\r' ' '
+    [ ! -d "$root/history-phases" ] || find "$root/history-phases" -maxdepth 1 -type f ! -name '.*' -exec cat {} +
 }
 
 # One reading of a machine by RustTaskManager's command line tool, for the Task Manager page, compressed. Read only. The
@@ -338,7 +344,9 @@ case $cmd in
                 lost) docker rm -f "open-runner-${d##*/}" >/dev/null 2>&1; wipe "$d" && echo "removed ${d##*/}" ;;
                 *) wipe "$d" && echo "removed ${d##*/}" ;;
             esac
-        done ;;
+        done
+        sweep_projects
+        sweep_builds ;;
     repo-add) # name, url, limit
         name=$1
         command -v git >/dev/null || { echo "open-runner: the box has no git" >&2; exit 5; }
@@ -364,7 +372,12 @@ case $cmd in
         done ;;
     repo-set) # name, limit
         need_project "$1"
-        conf "$1" "$(url_of "$1")" "$2" ;;
+        # Under the lock, as a sweep may be deleting an entry that has no limit yet.
+        (
+            flock 8
+            need_project "$1"
+            conf "$1" "$(url_of "$1")" "$2"
+        ) 8> "$root/projects/$1/lock" ;;
     repo-clean) # name: all but the repository itself and its settings
         need_project "$1"
         busy "$1" '' && { echo "open-runner: a job of $1 is running" >&2; exit 6; }
@@ -411,7 +424,7 @@ case $cmd in
         printf '%s\t%s\n' "$url" "$up" ;;
     check)
         ok=0
-        for t in docker flock setsid tar tail awk du; do command -v $t >/dev/null || { echo "missing: $t"; ok=1; }; done
+        for t in docker flock setsid tar tail awk du timeout; do command -v $t >/dev/null || { echo "missing: $t"; ok=1; }; done
         docker info >/dev/null 2>&1 || { echo "docker does not answer for user $(id -un)"; ok=1; }
         echo "$(nproc) CPU threads, $(awk '/^MemTotal/ { print int($2 / 1048576) }' /proc/meminfo) GB of memory, $(df -Ph "$root" | awk 'NR == 2 { print $4 }') of disk free"
         exit $ok ;;

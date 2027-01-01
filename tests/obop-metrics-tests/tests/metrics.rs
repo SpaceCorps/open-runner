@@ -2,7 +2,7 @@ use anyhow::bail;
 use obop_metrics::{Connection, Job, Price, samples};
 
 const PRICE: Price = Price {
-    per_minute: 0.009,
+    per_minute: 0.012,
     vcpus: 2.0,
 };
 
@@ -10,6 +10,7 @@ fn job(id: &'static str, ended: u64, cpu_seconds: Option<f64>) -> Job<'static> {
     Job {
         id,
         owner: "acme",
+        project: "",
         started: ended - 90,
         ended,
         cpu_seconds,
@@ -25,7 +26,15 @@ fn a_job_is_three_counters_of_its_organization() {
     let names: Vec<_> = sent.iter().map(|s| s["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["jobs", "cpu_seconds", "cost_usd"]);
     assert_eq!(sent[2]["tags"]["org"], "acme");
-    assert!((sent[2]["value"].as_f64().unwrap() - 0.045).abs() < 1e-9);
+    assert_eq!(sent[2]["tags"]["pricing_model"], "2");
+    assert!((sent[2]["value"].as_f64().unwrap() - 0.06).abs() < 1e-9);
+    assert!(sent[2]["tags"].get("project").is_none());
+    let mine = Job {
+        project: "Shop",
+        ..job("c", 1000, None)
+    };
+    let tagged: serde_json::Value = serde_json::from_str(&samples(&mine, PRICE)[0].1).unwrap();
+    assert_eq!(tagged["tags"], serde_json::json!({"org": "acme", "project": "Shop"}));
     // Without a measurement it is only counted.
     assert_eq!(samples(&job("b", 1000, None), PRICE).len(), 1);
 }
@@ -92,4 +101,23 @@ fn curl_delivers_the_sample_with_the_key() {
     let sample: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(sample["name"], "jobs");
     assert_eq!(sample["tags"]["org"], "acme");
+}
+
+#[test]
+fn shared_price_vectors_match_the_web() {
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../../web/src/pricing-cases.json")).unwrap();
+    for row in rows {
+        let price = Price {
+            per_minute: row["rate"].as_f64().unwrap(),
+            vcpus: row["vcpus"].as_f64().unwrap(),
+        };
+        let actual = price.quote(row["cpu"].as_f64(), row["seconds"].as_u64().unwrap());
+        match (actual, row["expected"].as_f64()) {
+            (None, None) => {}
+            (Some(a), Some(b)) => assert!((a - b).abs() < 1e-10, "{row}: {a} != {b}"),
+            _ => panic!("{row}: {actual:?}"),
+        }
+    }
+    assert_eq!(PRICE.quote(Some(f64::NAN), 90), None);
 }

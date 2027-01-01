@@ -237,6 +237,48 @@ fn what_must_stay_is_not_even_tried() {
 }
 
 #[test]
+fn the_helpers_of_a_supervisor_stay_too() {
+    let m = Machine::new();
+    let job = "/home/u/.open-runner/jobs/20261231-223428-42c0";
+    let supervise = format!("{job}/supervise.sh");
+    m.process(70, 1, ME, "sh", &["sh", &supervise, job], "/user.slice");
+    // A disk check: a timeout around the supervisor's own script, then a timeout around a Docker call.
+    let check = [
+        "timeout",
+        "-k",
+        "2s",
+        "20s",
+        "sh",
+        &supervise,
+        job,
+        "disk-sample",
+        "100",
+    ];
+    m.process(71, 70, ME, "timeout", &check, "/user.slice");
+    m.process(
+        72,
+        71,
+        ME,
+        "sh",
+        &["sh", &supervise, job, "disk-sample", "100"],
+        "/user.slice",
+    );
+    m.process(
+        73,
+        72,
+        ME,
+        "timeout",
+        &["timeout", "-k", "2s", "8s", "docker"],
+        "/user.slice",
+    );
+    m.process(74, 73, ME, "docker", &["docker", "inspect"], "/user.slice");
+    m.process(75, 72, ME, "du", &["du", "-sm", "."], "/user.slice");
+    let kept = [70, 71, 72, 73, 74, 75];
+    assert_eq!(m.end("kill", &kept), kept.map(|p| (p, Outcome::Protected)));
+    assert_eq!(m.log("rtm.log") + &m.log("sudo.log"), "");
+}
+
+#[test]
 fn a_reused_id_gets_no_signal() {
     let m = Machine::new();
     m.process(30, 1, RUNNER, "rustc", &["rustc"], "/ci.slice");

@@ -15,6 +15,12 @@ use serde_json::json;
 /// The most deliveries in one round: obop takes 600 a minute from a source.
 const ROUND: usize = 300;
 
+/// Version of the published estimate policy/rate schema. Previously sent counters are never repriced.
+pub const PRICE_MODEL_VERSION: u32 = 2;
+
+pub type PhaseTimes = std::collections::BTreeMap<String, u64>;
+pub type PhaseIndex<'a> = std::collections::BTreeMap<String, &'a PhaseTimes>;
+
 /// Where to send, and what has been sent. Kept in one file that only its owner can read.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Connection {
@@ -32,6 +38,8 @@ pub struct Job<'a> {
     pub id: &'a str,
     /// The organization, "" when it is not known.
     pub owner: &'a str,
+    /// The project it belongs to, "" when it is in none or that is not known.
+    pub project: &'a str,
     /// Unix seconds.
     pub started: u64,
     pub ended: u64,
@@ -48,23 +56,63 @@ pub struct Price {
 impl Price {
     /// As on the Costs page (web/src/pricing.ts): the CPU time at its price, and at least the job's started minutes.
     pub fn of(self, cpu_seconds: f64, lasted: u64) -> f64 {
-        (cpu_seconds * self.per_minute / self.vcpus / 60.0).max(lasted.div_ceil(60) as f64 * self.per_minute)
+        (cpu_seconds * (self.per_minute / self.vcpus / 60.0)).max(lasted.div_ceil(60) as f64 * self.per_minute)
+    }
+
+    /// Missing, negative or nonfinite measurements are unknown, not zero or estimates.
+    pub fn quote(self, cpu_seconds: Option<f64>, lasted: u64) -> Option<f64> {
+        let cpu = cpu_seconds.filter(|v| v.is_finite() && *v >= 0.0)?;
+        if !self.per_minute.is_finite() || self.per_minute < 0.0 || !self.vcpus.is_finite() || self.vcpus <= 0.0 {
+            return None;
+        }
+        let cost = self.of(cpu, lasted);
+        cost.is_finite().then_some(cost)
     }
 }
 
 /// The measurements of a job, each with the name under which it is remembered as sent. A job without a measurement is
 /// counted, and has no CPU time and no cost, as none is ever guessed.
 pub fn samples(job: &Job, price: Price) -> Vec<(String, String)> {
+    samples_with_phases(job, price, None)
+}
+
+/// Additional counters for verified phase receipts; old callers keep their existing API.
+pub fn samples_with_phases(job: &Job, price: Price, phases: Option<&PhaseTimes>) -> Vec<(String, String)> {
     let org = if job.owner.is_empty() { "unknown" } else { job.owner };
     let mut values = vec![("jobs", 1.0)];
-    if let Some(cpu) = job.cpu_seconds {
+    if let Some(cpu) = job.cpu_seconds.filter(|v| v.is_finite() && *v >= 0.0) {
         values.push(("cpu_seconds", cpu));
-        values.push(("cost_usd", price.of(cpu, job.ended.saturating_sub(job.started))));
+        if let Some(cost) = price.quote(Some(cpu), job.ended.saturating_sub(job.started)) {
+            values.push(("cost_usd", cost));
+        }
+    }
+    if let Some(phases) = phases {
+        for (key, name) in [
+            ("admission_s", "phase_admission_seconds"),
+            ("coordinator_setup_s", "phase_coordinator_setup_seconds"),
+            ("dispatch_s", "phase_dispatch_seconds"),
+            ("setup_s", "phase_setup_seconds"),
+            ("attached_s", "phase_attached_seconds"),
+            ("container_s", "phase_container_seconds"),
+            ("artifact_copy_s", "phase_artifact_copy_seconds"),
+            ("teardown_s", "phase_teardown_seconds"),
+            ("coordinator_return_s", "phase_coordinator_return_seconds"),
+        ] {
+            if let Some(value) = phases.get(key) {
+                values.push((name, *value as f64));
+            }
+        }
     }
     values
         .into_iter()
         .map(|(name, value)| {
-            let sample = json!({"kind": "counter", "name": name, "value": value, "tags": {"org": org}});
+            let mut sample = json!({"kind": "counter", "name": name, "value": value, "tags": {"org": org}});
+            if !job.project.is_empty() {
+                sample["tags"]["project"] = job.project.into();
+            }
+            if name == "cost_usd" {
+                sample["tags"]["pricing_model"] = json!(PRICE_MODEL_VERSION.to_string());
+            }
             (format!("{}:{name}", job.id), sample.to_string())
         })
         .collect()
@@ -112,15 +160,20 @@ impl Connection {
 
     /// Sends what has not been sent yet, a round's worth, and returns how much. `deliver` sends one sample; the first
     /// that fails ends the round, and it is tried again in the next.
-    pub fn send(
+    pub fn send(&mut self, jobs: &[Job], price: Price, deliver: impl FnMut(&str) -> Result<()>) -> (usize, Result<()>) {
+        self.send_with_phases(jobs, price, &Default::default(), deliver)
+    }
+
+    pub fn send_with_phases(
         &mut self,
         jobs: &[Job],
         price: Price,
+        phases: &PhaseIndex<'_>,
         mut deliver: impl FnMut(&str) -> Result<()>,
     ) -> (usize, Result<()>) {
         let mut sent = 0;
         for job in jobs.iter().filter(|j| j.ended >= self.since) {
-            for (name, sample) in samples(job, price) {
+            for (name, sample) in samples_with_phases(job, price, phases.get(job.id).copied()) {
                 if sent == ROUND {
                     return (sent, Ok(()));
                 }
@@ -135,6 +188,11 @@ impl Connection {
             }
         }
         (sent, Ok(()))
+    }
+
+    pub fn deliver_with_phases(&mut self, jobs: &[Job], price: Price, phases: &PhaseIndex<'_>) -> (usize, Result<()>) {
+        let (url, key) = (self.url.clone(), self.key.clone());
+        self.send_with_phases(jobs, price, phases, |sample| post(&url, &key, sample))
     }
 
     /// One round, delivered to obop.
@@ -170,4 +228,40 @@ fn post(url: &str, key: &str, sample: &str) -> Result<()> {
         String::from_utf8_lossy(&out.stderr).trim()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+    #[test]
+    fn measured_phase_counters_are_optional() {
+        let phases = std::collections::BTreeMap::from([
+            ("container_s".into(), 12),
+            ("setup_s".into(), 0),
+            ("unsupported".into(), 9),
+        ]);
+        let job = Job {
+            id: "x",
+            owner: "a",
+            project: "",
+            started: 1,
+            ended: 2,
+            cpu_seconds: None,
+        };
+        let samples = samples_with_phases(
+            &job,
+            Price {
+                per_minute: 0.012,
+                vcpus: 2.0,
+            },
+            Some(&phases),
+        );
+        assert_eq!(samples.len(), 3);
+        assert!(
+            samples
+                .iter()
+                .any(|(id, body)| id == "x:phase_container_seconds" && body.contains("12.0"))
+        );
+        assert!(samples.iter().any(|(id, _)| id == "x:phase_setup_seconds"));
+    }
 }

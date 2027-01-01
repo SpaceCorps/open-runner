@@ -5,7 +5,8 @@
 # permit that, and the process is one of a job, is that one signal sent with "sudo -n". A job's process is one in the
 # container of an Open Runner job, or one in no container of the user of the GitHub runners. Where Open Runner logs in as
 # root, nothing but a process of a job is ended at all. Never ended: process 1, this shell and all
-# that runs it (the web server among them), Open Runner itself, the supervisors of jobs and of GitHub runners.
+# that runs it (the web server among them), Open Runner itself, the supervisors of jobs and what they
+# started, and the supervisors of GitHub runners.
 #
 # It prints lines for the task-end crate: "name PID NAME", "own PID START OUTCOME MESSAGE" for what it decided itself,
 # and "rtm JSON" for what rtm answered.
@@ -56,14 +57,23 @@ supervisor() (
     printf '%s\n' "$a" | grep -qE '(^|/)supervise\.sh$' && printf '%s\n' "$a" | grep -qE '/\.open-runner(-worker)?/jobs/'
 )
 
+# A supervisor, or anything one started, however deep: the client of the job's container, and the disk checks and
+# clean-ups with the "timeout" and Docker calls under them.
+under_supervisor() (
+    p=$1
+    while [ "${p:-0}" -gt 1 ]; do
+        ! supervisor "$p" || exit 0
+        p=$(parent "$p")
+    done
+    exit 1
+)
+
 protected() {
     case $ancestors in *" $1 "*) return 0 ;; esac
     # The rest runs on the machine itself: what a job runs in its container is the job's.
     [ -z "$(container "$1")" ] || return 1
     [ "$(cat "$proc/$1/comm" 2>/dev/null)" != open-runner ] || return 0
-    ! supervisor "$1" || return 0
-    # And what a supervisor started, such as the client of the job's container.
-    ! supervisor "$(parent "$1")" || return 0
+    ! under_supervisor "$1" || return 0
     arguments "$1" | head -n 2 | grep -qE '(^|/)(Runner\.Listener|Runner\.Worker|RunnerService\.js|runsvc\.sh)$'
 }
 

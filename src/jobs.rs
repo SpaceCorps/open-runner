@@ -10,6 +10,8 @@ use crate::origin::{self, Origin};
 use crate::remote::{self, Host, quote};
 use crate::upload::{self, Sent};
 
+pub use box_names::{folder_project, project_name};
+
 /// What the person asked for, on the command line or in the web page. Whatever is missing comes from the settings.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -192,7 +194,8 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
     }
     script.push_str(" -v \"$PWD/work:/work\"");
     for path in &spec.caches {
-        script.push_str(&format!(" -v \"$project/cache/{}\":{}", cache_key(path), quote(path)));
+        let place = cache_place(path, origin);
+        script.push_str(&format!(" -v \"$project/cache/{place}\":{}", quote(path)));
     }
     script.push(' ');
     script.push_str(&quote(&spec.image));
@@ -261,7 +264,7 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
                 &spec
                     .caches
                     .iter()
-                    .map(|c| format!("{}\n", cache_key(c)))
+                    .map(|c| format!("{}\n", cache_place(c, origin)))
                     .collect::<String>(),
             ),
             ("supervise.sh", remote::SUPERVISE),
@@ -305,6 +308,8 @@ pub struct Job {
     pub exit: Option<i32>,
     pub started: Option<u64>,
     pub ended: Option<u64>,
+    #[serde(skip_serializing_if = "crate::phases::PhaseTimes::is_empty")]
+    pub phases: crate::phases::PhaseTimes,
     pub cpu: f64,
     pub mem_mb: u64,
     pub disk_mb: u64,
@@ -366,6 +371,7 @@ impl Job {
             exit: exit.parse().ok(),
             started: started.parse().ok(),
             ended: ended.parse().ok(),
+            phases: Default::default(),
             cpu: cpu.parse().ok()?,
             mem_mb: mem.parse().ok()?,
             disk_mb: disk.parse().ok()?,
@@ -402,6 +408,8 @@ pub struct Worker {
     pub disk_free_mb: u64,
     pub jobs_mb: u64,
     pub jobs_cpu: f64,
+    pub cpu_busy_1m: Option<f64>,
+    pub cpu_window_s: Option<f64>,
 }
 
 impl Worker {
@@ -417,6 +425,14 @@ impl Worker {
             disk_free_mb: f.next()?.parse().ok()?,
             jobs_mb: 0,
             jobs_cpu: 0.0,
+            cpu_busy_1m: f
+                .next()
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0),
+            cpu_window_s: f
+                .next()
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| (1.0..=60.01).contains(v)),
         })
     }
 }
@@ -429,8 +445,11 @@ pub struct Machine {
     pub now: u64,
     pub threads: u64,
     pub load: f64,
-    /// Threads that compute right now; not known for an older box.
+    /// Legacy instantaneous reading, only supplied by an older box.
     pub cpu_busy: Option<f64>,
+    /// Mean busy threads over up to the last minute, with its actual observed duration.
+    pub cpu_busy_1m: Option<f64>,
+    pub cpu_window_s: Option<f64>,
     /// Percent of the time in which everything waited for the disk.
     pub disk_wait: u64,
     pub mem_mb: u64,
@@ -457,7 +476,11 @@ pub fn overview(host: &Host) -> Result<Overview> {
 
 fn parse_overview(text: &str) -> Overview {
     let (head, rows) = text.split_once("\n\n").unwrap_or((text, ""));
-    let jobs: Vec<Job> = rows.lines().filter_map(Job::parse).collect();
+    let mut phases = crate::phases::parse(rows);
+    let mut jobs: Vec<Job> = rows.lines().filter_map(Job::parse).collect();
+    for job in &mut jobs {
+        job.phases = phases.remove(&job.id).unwrap_or_default();
+    }
     let mut m = Machine::default();
     for (key, value) in head.lines().filter_map(|l| l.split_once(' ')) {
         let n = value.parse().unwrap_or(0);
@@ -472,6 +495,8 @@ fn parse_overview(text: &str) -> Overview {
             "threads" => m.threads = n,
             "load" => m.load = value.parse().unwrap_or(0.0),
             "cpu_busy" => m.cpu_busy = value.parse().ok(),
+            "cpu_busy_1m" => m.cpu_busy_1m = value.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0),
+            "cpu_window_s" => m.cpu_window_s = value.parse::<f64>().ok().filter(|v| (1.0..=60.01).contains(v)),
             "disk_wait" => m.disk_wait = value.parse().unwrap_or(0),
             "mem_mb" => m.mem_mb = n,
             "mem_free_mb" => m.mem_free_mb = n,
@@ -482,7 +507,23 @@ fn parse_overview(text: &str) -> Overview {
             _ => {}
         }
     }
+    if m.cpu_busy_1m.is_none() || m.cpu_window_s.is_none() || m.cpu_busy_1m.is_some_and(|v| v > m.threads as f64) {
+        m.cpu_busy_1m = None;
+        m.cpu_window_s = None;
+    }
     for w in &mut m.workers {
+        if w.name == "local" {
+            w.cpu_busy_1m = m.cpu_busy_1m;
+            w.cpu_window_s = m.cpu_window_s;
+        }
+        if !w.online
+            || w.cpu_busy_1m.is_none()
+            || w.cpu_window_s.is_none()
+            || w.cpu_busy_1m.is_some_and(|v| v > w.threads as f64)
+        {
+            w.cpu_busy_1m = None;
+            w.cpu_window_s = None;
+        }
         for j in jobs
             .iter()
             .filter(|j| j.state == "running" && j.worker.as_deref().unwrap_or("local") == w.name)
@@ -581,22 +622,18 @@ fn cache_key(path: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    // FNV-1a of the path keeps two paths apart that read the same once cleaned.
-    let hash = path.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-    });
-    format!("{}-{:08x}", safe.trim_matches('_'), hash as u32)
+    // A hash of the path keeps two paths apart that read the same once cleaned.
+    format!("{}-{:08x}", safe.trim_matches('_'), box_names::hash(path) as u32)
 }
 
-/// A name that is safe as a folder on the box.
-pub fn project_name(name: &str) -> String {
-    let name = name.to_lowercase();
-    let safe: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    let safe = safe.trim_matches('-');
-    if safe.is_empty() { "folder".into() } else { safe.into() }
+/// Where a cache is among the project's caches. A job from a folder has its own for what is made from that folder.
+fn cache_place(path: &str, origin: &Origin) -> String {
+    if !origin.folder.is_empty() && box_names::is_per_folder(path) {
+        let folder = box_names::build_folder(&origin.sender, &origin.folder);
+        format!("{folder}/{}", cache_key(path))
+    } else {
+        cache_key(path)
+    }
 }
 
 fn new_id() -> String {
@@ -629,6 +666,23 @@ fn env_file<'a>(vars: impl Iterator<Item = &'a String>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rolling_cpu_status_is_optional_and_not_load_or_reservations() {
+        let o = parse_overview(
+            "name box\nthreads 32\nload 80\ncpu_busy_1m 16.25\ncpu_window_s 60\nworker local online linux x86_64 32 1024 4096\nworker other online linux x86_64 8 1024 4096 3.125 20\nworker missing online linux x86_64 4 1024 4096\nworker stale offline linux x86_64 4 1024 4096 3 60\n\n",
+        );
+        assert_eq!(o.machine.cpu_busy_1m, Some(16.25));
+        assert_eq!(o.machine.cpu_window_s, Some(60.0));
+        assert_eq!(o.machine.workers[0].cpu_busy_1m, Some(16.25));
+        assert_eq!(o.machine.workers[1].cpu_busy_1m, Some(3.125));
+        assert_eq!(o.machine.workers[1].cpu_window_s, Some(20.0));
+        assert_eq!(o.machine.workers[2].cpu_busy_1m, None);
+        assert_eq!(o.machine.workers[3].cpu_busy_1m, None);
+        let older = parse_overview("threads 32\nload 80\ncpu_busy 6.1\n\n");
+        assert_eq!(older.machine.cpu_busy, Some(6.1));
+        assert_eq!(older.machine.cpu_busy_1m, None);
+    }
 
     #[test]
     fn results_must_be_inside_the_folder() {

@@ -7,6 +7,8 @@ export interface CostJob {
   /** The owner of the repository, "" when the job was on no known repository. */
   owner: string;
   repository: string;
+  /** The folder it was sent from, "" when it was not sent from one or that is not known. */
+  folder: string;
   state: string;
   started: number;
   ended: number;
@@ -38,10 +40,12 @@ export const hosted = (job: CostJob, prices: Prices) =>
  * The CPU time at its price, and at least the price of the job's minutes. So a job that mostly waits, and holds its place
  * on the machine, is never cheaper here than on a runner of the same minutes. Null without a measurement.
  */
-export const cost = (job: CostJob, prices: Prices): number | null =>
-  job.cpu_seconds === null
-    ? null
-    : Math.max(job.cpu_seconds * perCpuSecond(prices), hosted(job, prices));
+export const cost = (job: CostJob, prices: Prices): number | null => {
+  const cpu = job.cpu_seconds;
+  if (cpu === null || !Number.isFinite(cpu) || cpu < 0) return null;
+  const estimate = Math.max(cpu * perCpuSecond(prices), hosted(job, prices));
+  return Number.isFinite(estimate) ? estimate : null;
+};
 
 export interface Total {
   jobs: number;
@@ -65,23 +69,6 @@ export function total(jobs: CostJob[], prices: Prices, github: Prices): Total {
     sum.hosted += hosted(job, github);
   }
   return sum;
-}
-
-/** The totals of each organization, the most expensive first. */
-export function byOwner(
-  jobs: CostJob[],
-  prices: Prices,
-  github: Prices,
-): (Total & { owner: string })[] {
-  const owners = new Map<string, CostJob[]>();
-  for (const job of jobs) {
-    const mine = owners.get(job.owner);
-    if (mine) mine.push(job);
-    else owners.set(job.owner, [job]);
-  }
-  return [...owners]
-    .map(([owner, theirs]) => ({ owner, ...total(theirs, prices, github) }))
-    .sort((a, b) => b.cost - a.cost || a.owner.localeCompare(b.owner));
 }
 
 export type Unit = "day" | "week" | "month";

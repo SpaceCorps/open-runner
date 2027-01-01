@@ -1,5 +1,6 @@
 /** The calls of `open-runner web`. The fields are those of the Rust structs, in src/jobs.rs and src/repos.rs. */
 import type { CostJob, Prices } from "./pricing.ts";
+import type { Project } from "./projects.ts";
 
 export interface Job {
   id: string;
@@ -11,6 +12,7 @@ export interface Job {
   exit: number | null;
   started: number | null;
   ended: number | null;
+  phases?: Record<string, number>;
   cpu: number;
   mem_mb: number;
   disk_mb: number;
@@ -41,6 +43,8 @@ export interface Worker {
   disk_free_mb: number;
   jobs_mb: number;
   jobs_cpu: number;
+  cpu_busy_1m?: number | null;
+  cpu_window_s?: number | null;
 }
 
 export interface Box {
@@ -50,6 +54,8 @@ export interface Box {
   now: number;
   load: number;
   cpu_busy?: number | null;
+  cpu_busy_1m?: number | null;
+  cpu_window_s?: number | null;
   disk_wait?: number;
   threads: number;
   mem_mb: number;
@@ -162,12 +168,15 @@ export interface ActionsReport {
 }
 
 export interface Costs {
+  projects: Project[];
   jobs: CostJob[];
   prices: Prices;
   /** The price until another is saved. */
   default: Prices;
   /** GitHub's list price for its standard runner. */
   github: Prices;
+  /** Optional for an older server. */
+  pricing_model_version?: number;
 }
 
 /** There is no session, or it has ended. */
@@ -196,6 +205,7 @@ export const api = {
   logout: () => post("logout"),
   costs: () => get<Costs>("costs"),
   setPrices: (prices: Prices) => post("prices", prices),
+  setProjects: (was: Project[], next: Project[]) => post("projects", [was, next]),
   overview: () => get<Overview>("overview"),
   actions: () => get<ActionsReport>("actions"),
   repos: () => get<{ repos: Repo[]; docker: DockerUse[] }>("repos"),

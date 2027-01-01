@@ -157,9 +157,15 @@ export function Jobs(props: {
       <Notices overview={overview} refresh={refresh} />
       <section aria-label="The machine" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Meter
-          name="CPU in use"
-          value={`${(box.cpu_busy ?? box.load).toFixed(1)} of ${box.threads} threads`}
-          part={(box.cpu_busy ?? box.load) / box.threads}
+          name="CPU in use (1m avg)"
+          value={
+            box.cpu_busy_1m != null && box.cpu_window_s != null
+              ? `${box.cpu_busy_1m.toFixed(1)} of ${box.threads} threads (${Math.round(box.cpu_window_s)}s${box.cpu_window_s < 59.5 ? ", warming up" : ""})`
+              : box.cpu_busy != null
+                ? `${box.cpu_busy.toFixed(1)} of ${box.threads} (instant)`
+                : "Collecting samples"
+          }
+          part={(box.cpu_busy_1m ?? box.cpu_busy ?? 0) / box.threads}
         />
         <Meter
           name="Memory"
@@ -220,7 +226,12 @@ export function Jobs(props: {
                     <TableCell>{w.os}</TableCell>
                     <TableCell className="max-sm:hidden">{w.arch}</TableCell>
                     <TableCell className="max-md:hidden">
-                      {Number(w.jobs_cpu.toFixed(2))} of {w.threads}
+                      {Number(w.jobs_cpu.toFixed(2))} of {w.threads} reserved
+                      {w.cpu_busy_1m != null && w.cpu_window_s != null ? (
+                        <div className="text-muted-foreground">
+                          {w.cpu_busy_1m.toFixed(1)} busy ({Math.round(w.cpu_window_s)}s avg)
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       {gb(w.jobs_mb)} of {gb(w.budget_mb)}

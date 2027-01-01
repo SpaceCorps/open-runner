@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
+import priceCases from "./pricing-cases.json";
 
 import {
-  byOwner,
   calendar,
   cost,
   hosted,
@@ -22,6 +22,7 @@ const job = (more: Partial<CostJob>): CostJob => ({
   kind: "open-runner",
   owner: "org",
   repository: "org/app",
+  folder: "",
   state: "done",
   started: at(2026, 12, 29),
   ended: at(2026, 12, 29) + 90,
@@ -34,6 +35,16 @@ const job = (more: Partial<CostJob>): CostJob => ({
 });
 
 describe("prices", () => {
+  test("shared price vectors match the Rust OBOP estimate", () => {
+    for (const c of priceCases) {
+      const actual = cost(job({ cpu_seconds: c.cpu, started: 0, ended: c.seconds }), {
+        per_minute: c.rate,
+        vcpus: c.vcpus,
+      });
+      if (c.expected === null) expect(actual).toBeNull();
+      else expect(actual).toBeCloseTo(c.expected, 10);
+    }
+  });
   test("a CPU second of the hosted runner", () => {
     expect(perCpuSecond(github)).toBeCloseTo(0.00005, 10);
   });
@@ -41,7 +52,7 @@ describe("prices", () => {
   test("a measured job costs its CPU time, and at least its started minutes", () => {
     expect(cost(job({ cpu_seconds: 1000 }), github)).toBeCloseTo(0.05, 10);
     expect(cost(job({ cpu_seconds: 1 }), github)).toBeCloseTo(0.012, 10);
-    const ours = { per_minute: 0.009, vcpus: 2 };
+    const ours = { per_minute: 0.012, vcpus: 2 };
     expect(cost(job({ cpu_seconds: 1 }), ours)).toBeGreaterThan(hosted(job({}), github));
   });
 
@@ -55,13 +66,9 @@ describe("prices", () => {
     expect(hosted(job({ ended: at(2026, 12, 29) }), github)).toBe(0);
   });
 
-  test("totals leave out what was not measured, per organization", () => {
+  test("totals leave out what was not measured", () => {
     const jobs = [job({ cpu_seconds: 100 }), job({ owner: "other", cpu_seconds: 900 }), job({})];
     expect(total(jobs, github, github)).toMatchObject({ jobs: 3, unmeasured: 1, cpuSeconds: 1000 });
-    expect(byOwner(jobs, github, github).map((o) => [o.owner, o.jobs])).toEqual([
-      ["other", 1],
-      ["org", 2],
-    ]);
   });
 
   test("money", () => {

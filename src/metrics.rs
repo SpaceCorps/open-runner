@@ -50,6 +50,11 @@ pub fn send(records: &[Record], prices: Prices) -> Result<()> {
     let Some(mut connection) = Connection::load(&path)? else {
         return Ok(());
     };
+    // Without the projects the jobs still go, only untagged by them.
+    let projects = projects::load(&path.with_file_name("projects.toml")).unwrap_or_else(|e| {
+        eprintln!("can't tag the metrics by project: {e:#}");
+        Vec::new()
+    });
     // The oldest first: the history has the newest first.
     let jobs: Vec<Job> = records
         .iter()
@@ -57,6 +62,7 @@ pub fn send(records: &[Record], prices: Prices) -> Result<()> {
         .map(|r| Job {
             id: &r.id,
             owner: &r.owner,
+            project: projects::project_of(&projects, &r.owner, &r.repository, &r.folder).unwrap_or_default(),
             started: r.started,
             ended: r.ended,
             cpu_seconds: r.cpu_seconds,
@@ -66,7 +72,12 @@ pub fn send(records: &[Record], prices: Prices) -> Result<()> {
         per_minute: prices.per_minute,
         vcpus: prices.vcpus,
     };
-    let (sent, result) = connection.deliver(&jobs, price);
+    let phases = records
+        .iter()
+        .filter(|r| !r.phases.is_empty())
+        .map(|r| (r.id.clone(), &r.phases))
+        .collect();
+    let (sent, result) = connection.deliver_with_phases(&jobs, price, &phases);
     if sent > 0 {
         connection.save(&path)?;
     }
