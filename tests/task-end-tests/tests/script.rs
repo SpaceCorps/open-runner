@@ -53,7 +53,14 @@ printf '{"results":[%s]}\n' "$out"
     *) echo " /postgres" ;;
 esac"#,
         );
-        m.tool("id", &format!("echo {RUNNER}"));
+        // "id -u NAME" is the runners' user, "id -u" whoever Open Runner logs in as.
+        m.tool(
+            "id",
+            &format!(
+                r#"[ -z "$2" ] || {{ echo {RUNNER}; exit; }}
+cat "$T/uid" 2>/dev/null || echo {ME}"#
+            ),
+        );
         m.process(1, 0, 0, "systemd", &["/sbin/init"], "/init.scope");
         m.process(
             SERVER,
@@ -160,6 +167,41 @@ fn sudo_is_for_the_processes_of_jobs_only() {
 }
 
 #[test]
+fn the_runners_user_id_in_another_container_is_not_a_job() {
+    let m = Machine::new();
+    m.process(50, 1, RUNNER, "postgres", &["postgres"], &scope("c"));
+    m.process(51, 1, RUNNER, "package-cache", &["package-cache"], &scope("b"));
+    assert_eq!(m.end("kill", &[50, 51]), [(50, Outcome::Denied), (51, Outcome::Denied)]);
+    assert_eq!(m.log("sudo.log"), "");
+}
+
+#[test]
+fn a_root_login_ends_processes_of_jobs_only() {
+    let m = Machine::new();
+    fs::write(m.path("uid"), "0\n").unwrap();
+    m.process(60, 1, 0, "sshd", &["sshd"], "/system.slice/ssh.service");
+    m.process(61, 1, 1001, "vim", &["vim"], "/user.slice");
+    m.process(62, 1, RUNNER, "rustc", &["rustc"], "/ci.slice");
+    m.process(63, 1, 0, "cargo", &["cargo"], &scope("a"));
+    use Outcome::{Denied, Gone};
+    // The stand-in for rtm is not root: it answers denied for all, and sudo sends for the jobs.
+    assert_eq!(
+        m.end("kill", &[60, 61, 62, 63, 64]),
+        [
+            (60, Denied),
+            (61, Denied),
+            (62, Outcome::Done),
+            (63, Outcome::Done),
+            (64, Gone)
+        ]
+    );
+    assert!(
+        m.log("rtm.log")
+            .starts_with("kill --json --force 62:620 63:630 64:640\n")
+    );
+}
+
+#[test]
 fn what_must_stay_is_not_even_tried() {
     let m = Machine::new();
     let job = "/home/u/.open-runner/jobs/20261231-223428-42c0";
@@ -228,7 +270,8 @@ fn an_old_rtm_or_none_is_said() {
     let out = Command::new("sh")
         .args(["-c", &script, "sh", "end", "40:400"])
         .env("T", m.0.path())
-        .env("PATH", "/usr/bin:/bin")
+        // The stand-in for id stays: run as root, the real one would say so.
+        .env("PATH", format!("{}:/usr/bin:/bin", m.path("bin").display()))
         .env("HOME", "/nonexistent")
         .output()
         .unwrap();

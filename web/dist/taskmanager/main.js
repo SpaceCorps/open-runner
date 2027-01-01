@@ -49,7 +49,11 @@ async function end(app, request) {
     });
     const text = await answer.text();
     if (answer.ok) return app.ended(id, text);
-    const { message } = JSON.parse(text);
+    // A proxy's error page is not JSON.
+    let message;
+    try {
+      ({ message } = JSON.parse(text));
+    } catch {}
     app.endFailed(id, message ?? `The server answered with error ${answer.status}`);
   } catch (error) {
     app.endFailed(id, error instanceof Error ? error.message : String(error));

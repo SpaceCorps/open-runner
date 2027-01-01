@@ -279,7 +279,7 @@ are shown as they are (the first 2048 characters), including any secret that a p
 **Anyone signed in to the web page can end processes of jobs, with `sudo` where needed.** End task, End task at once
 and End process tree first signal as the user Open Runner logs in as. Where that is not permitted, `sudo -n` sends that
 one signal, and only to a process of a job: one in the container of an Open Runner job, or one of the user `ghrunner`
-(the GitHub runners). Other system services, root processes and other users' processes are answered "not permitted".
+(the GitHub runners) that is in no container. Where Open Runner logs in as root, only processes of jobs can be ended. Other system services, root processes and other users' processes are answered "not permitted".
 Never ended: process 1, the web server and what runs it, Open Runner itself, the supervisors of jobs, and the GitHub
 runner's `Runner.Listener`, `Runner.Worker` and service scripts. Without passwordless `sudo`, only that user's own
 processes can be ended. A process is named by its ID and start time, so a reused ID is left alone. Each request is

@@ -1,2 +1,2 @@
 // Written by scripts/taskmanager.sh.
-export const folder = "/assets/taskmanager-a71d7c0d5cd5";
+export const folder = "/assets/taskmanager-369fd622591e";

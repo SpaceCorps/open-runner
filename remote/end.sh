@@ -3,7 +3,8 @@
 #
 # Each process is first ended by "rtm kill" as the user that Open Runner logs in as. Only where the system does not
 # permit that, and the process is one of a job, is that one signal sent with "sudo -n". A job's process is one in the
-# container of an Open Runner job, or one of the user of the GitHub runners. Never ended: process 1, this shell and all
+# container of an Open Runner job, or one in no container of the user of the GitHub runners. Where Open Runner logs in as
+# root, nothing but a process of a job is ended at all. Never ended: process 1, this shell and all
 # that runs it (the web server among them), Open Runner itself, the supervisors of jobs and of GitHub runners.
 #
 # It prints lines for the task-end crate: "name PID NAME", "own PID START OUTCOME MESSAGE" for what it decided itself,
@@ -68,15 +69,22 @@ protected() {
 
 of_a_job() {
     id=$(container "$1")
+    # A container is a job's by its label and name only: what runs in it may have any user ID, the runners' too.
     if [ -n "$id" ]; then
         case $(docker inspect -f '{{index .Config.Labels "open-runner"}} {{.Name}}' "$id" 2>/dev/null) in
             "1 /open-runner-"[0-9]*-[0-9]*-*) return 0 ;;
         esac
+        return 1
     fi
     uid=$(id -u "$runner_user" 2>/dev/null) || return 1
     # All four: real, effective, saved and file system. A program that sudo made root is not the runner's.
     [ "$(sed -n 's/^Uid:[[:space:]]*//p' "$proc/$1/status" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/ $//')" = "$uid $uid $uid $uid" ]
 }
+
+# As root, rtm itself could end anything, so the limit to jobs holds for it as well.
+root=
+[ "$(id -u)" != 0 ] || root=1
+not_a_job="Not permitted: it is not a process of a job"
 
 rest=
 for target; do
@@ -86,6 +94,9 @@ for target; do
     fi
     if protected "$pid"; then
         say "$pid" "$start" protected "This process is never ended from here"
+    # One that is not there by this start time is left to rtm, which says that it has exited.
+    elif [ -n "$root" ] && [ "$(started "$pid")" = "$start" ] && ! of_a_job "$pid"; then
+        say "$pid" "$start" denied "$not_a_job"
     else
         rest="$rest $target"
     fi
@@ -105,7 +116,7 @@ for target in $rest; do
     pid=${target%:*} start=${target#*:}
     case $result in *"{\"pid\":$pid,\"start\":\"$start\",\"outcome\":\"denied\""*) ;; *) continue ;; esac
     if ! of_a_job "$pid"; then
-        say "$pid" "$start" denied "Not permitted: it is not a process of a job"
+        say "$pid" "$start" denied "$not_a_job"
     # Right before the signal: the ID may be another process by now.
     elif [ "$(started "$pid")" != "$start" ]; then
         say "$pid" "$start" gone "The process has already exited"
