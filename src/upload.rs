@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn tracked_files_are_sent_even_when_ignored() {
         let dir = tempfile::tempdir().unwrap();
-        for f in ["kept.lock", "other.lock", "gone", "ÃƒÆ’Ã‚Â© new"] {
+        for f in ["kept.lock", "other.lock", "gone", "é new"] {
             std::fs::write(dir.path().join(f), "x").unwrap();
         }
         std::fs::write(dir.path().join(".gitignore"), "*.lock\n").unwrap();
@@ -298,9 +298,6 @@ mod tests {
         std::fs::remove_file(dir.path().join("gone")).unwrap();
         let mut names: Vec<_> = files(dir.path(), false).unwrap();
         names.sort();
-        assert_eq!(
-            names,
-            [".gitignore", "kept.lock", "ÃƒÆ’Ã‚Â© new"].map(|f| dir.path().join(f))
-        );
+        assert_eq!(names, [".gitignore", "kept.lock", "é new"].map(|f| dir.path().join(f)));
     }
 }
