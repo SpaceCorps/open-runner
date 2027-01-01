@@ -3,6 +3,7 @@
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
 use ignore::WalkBuilder;
@@ -12,15 +13,49 @@ use crate::remote::{Host, ended};
 #[derive(Default)]
 pub struct Sent {
     pub files: u64,
+    /// Regular source payload bytes, before archive headers and SSH.
     pub bytes: u64,
+    /// Actual uncompressed tar bytes written, including headers and metadata, not on-wire bytes.
+    pub tar_bytes: u64,
+    /// Client wall time including connection, file enumeration/packing and confirmed extraction.
+    pub elapsed_ms: u64,
 }
 
-pub fn send(host: &Host, id: &str, folder: Option<&Path>, with_git: bool, extra: &[(&str, &str)]) -> Result<Sent> {
-    let script = format!(
-        "umask 077; d=\"$HOME/.open-runner/jobs/{id}\"; mkdir -p \"$d/work\" && tar -xf - -C \"$d\" && chmod 755 \"$d/work\""
-    );
+struct Counted<W> {
+    inner: W,
+    bytes: u64,
+}
+impl<W: Write> Write for Counted<W> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(data)?;
+        self.bytes = self.bytes.saturating_add(n as u64);
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+pub fn send(
+    host: &Host,
+    id: &str,
+    folder: Option<&Path>,
+    with_git: bool,
+    compress: bool,
+    extra: &[(&str, &str)],
+) -> Result<Sent> {
+    let started = Instant::now();
+    let script = if folder.is_some() {
+        receive_script(id)
+    } else {
+        // A repository job sends only its metadata here, not the checkout. Do not label it as
+        // a source-upload receipt; its existing coordinator setup and dispatch phases apply.
+        format!(
+            "umask 077; d=\"$HOME/.open-runner/jobs/{id}\"; mkdir -p \"$d/work\" && tar -xf - -C \"$d\" && chmod 755 \"$d/work\""
+        )
+    };
     let mut child = host
-        .command(&script)
+        .upload_command(&script, compress)
         .stdin(Stdio::piped())
         .spawn()
         .context("could not start ssh")?;
@@ -32,11 +67,27 @@ pub fn send(host: &Host, id: &str, folder: Option<&Path>, with_git: bool, extra:
     );
     // When the box refuses, writing fails as well: the box's own answer says more.
     ended(child.wait()?).context("could not send the folder")?;
-    packed.context("could not send the folder")
+    let mut sent = packed.context("could not send the folder")?;
+    sent.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    Ok(sent)
+}
+
+fn receive_script(id: &str) -> String {
+    // Host-local monotonic receipt: never compare clocks across machines. Missing or invalid
+    // timing data must not prevent a successful extraction, or claim a completed phase.
+    format!(
+        r#"umask 077; d="$HOME/.open-runner/jobs/{id}";
+start=$(awk '{{print int($1); exit}}' /proc/uptime 2>/dev/null) || start=;
+mkdir -p "$d/work" && tar -xf - -C "$d" && chmod 755 "$d/work" || exit $?;
+end=$(awk '{{print int($1); exit}}' /proc/uptime 2>/dev/null) || end=;
+case "$start" in ''|*[!0-9]*) exit 0;; esac;
+case "$end" in ''|*[!0-9]*) exit 0;; esac;
+if [ "$end" -ge "$start" ]; then printf 'source_receive_s\t%s\n' "$((end - start))" >> "$d/phases" || :; fi"#
+    )
 }
 
 fn pack(out: impl Write, folder: Option<&Path>, with_git: bool, extra: &[(&str, &str)]) -> Result<Sent> {
-    let mut tar = tar::Builder::new(out);
+    let mut tar = tar::Builder::new(Counted { inner: out, bytes: 0 });
     tar.follow_symlinks(false);
     let mut sent = Sent::default();
     for (name, text) in extra {
@@ -64,7 +115,9 @@ fn pack(out: impl Write, folder: Option<&Path>, with_git: bool, extra: &[(&str, 
             }
         }
     }
-    tar.into_inner()?.flush()?;
+    let mut counted = tar.into_inner()?;
+    counted.flush()?;
+    sent.tar_bytes = counted.bytes;
     Ok(sent)
 }
 
@@ -137,6 +190,53 @@ fn walk(folder: &Path) -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn completed_receipt_is_recorded_in_an_isolated_home() {
+        let home = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("file.txt"), b"tiny source").unwrap();
+        let mut bytes = Vec::new();
+        pack(&mut bytes, Some(source.path()), false, &[("meta", "metadata")]).unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", &receive_script("fixture-job")])
+            .env("HOME", home.path())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&bytes).unwrap();
+        assert!(child.wait().unwrap().success());
+        let job = home.path().join(".open-runner/jobs/fixture-job");
+        assert_eq!(std::fs::read(job.join("work/file.txt")).unwrap(), b"tiny source");
+        let phase = std::fs::read_to_string(job.join("phases")).unwrap();
+        assert!(
+            phase
+                .strip_prefix("source_receive_s\t")
+                .unwrap()
+                .trim()
+                .parse::<u64>()
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn raw_tar_count_matches_actual_stream_without_changing_content() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("file.txt"), b"ordinary source").unwrap();
+        let mut bytes = Vec::new();
+        let sent = pack(&mut bytes, Some(dir.path()), false, &[("meta", "metadata")]).unwrap();
+        assert_eq!(sent.files, 1);
+        assert_eq!(sent.bytes, b"ordinary source".len() as u64);
+        assert_eq!(sent.tar_bytes, bytes.len() as u64);
+        assert!(sent.tar_bytes > sent.bytes);
+        let names: Vec<_> = tar::Archive::new(&bytes[..])
+            .entries()
+            .unwrap()
+            .map(|entry| entry.unwrap().path().unwrap().into_owned())
+            .collect();
+        assert_eq!(names, [PathBuf::from("meta"), PathBuf::from("work/file.txt")]);
+    }
 
     #[test]
     fn ignored_files_and_git_stay_here() {

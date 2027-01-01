@@ -29,6 +29,8 @@ pub struct Options {
     pub cache: Vec<String>,
     pub env: Vec<String>,
     pub git: bool,
+    /// Explicit source-only SSH compression request (off by default).
+    pub compress_upload: bool,
     /// Keep the job's copy of the files after it ends.
     pub keep_work: bool,
     pub command: Vec<String>,
@@ -51,6 +53,7 @@ pub struct Spec {
     /// The text of Docker's --env-file.
     pub env: String,
     pub git: bool,
+    pub compress_upload: bool,
     pub keep_work: bool,
     pub command: Vec<String>,
     /// Don't join a queue of more than this many jobs.
@@ -116,6 +119,11 @@ impl Spec {
             check_out(o)?;
         }
         let caches = list(options.cache, &config.cache);
+        let env = env_file(config.env.iter().chain(&options.env))?;
+        ensure!(
+            !options.compress_upload || (env.is_empty() && !options.git),
+            "--compress-upload is not allowed with environment variables or --git"
+        );
         Ok(Self {
             os: selector(options.os, &config.os)?,
             arch: selector(options.arch, &config.arch)?,
@@ -128,8 +136,9 @@ impl Spec {
             priority: options.priority.or(config.priority).unwrap_or(Priority::Normal),
             outs,
             caches: caches.iter().map(|c| cache_path(c)).collect::<Result<_>>()?,
-            env: env_file(config.env.iter().chain(&options.env))?,
+            env,
             git: options.git,
+            compress_upload: options.compress_upload,
             keep_work: options.keep_work,
             command: options.command,
             max_queued: None,
@@ -159,6 +168,10 @@ pub fn this_computer() -> String {
 
 /// Sends what the job needs and starts it. Returns its id.
 pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: &Origin) -> Result<(String, Sent)> {
+    ensure!(
+        !spec.compress_upload || matches!(source, Source::Folder(_)),
+        "--compress-upload requires a local source folder"
+    );
     let id = new_id();
     let (folder, commit) = match source {
         Source::Folder(path) => (Some(*path), ""),
@@ -231,6 +244,9 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
     if spec.keep_work {
         meta.push_str("KEEP_WORK=1\n");
     }
+    if spec.compress_upload {
+        meta.push_str("COMPRESS_UPLOAD=1\n");
+    }
 
     if let Some(max) = spec.max_queued {
         // Asked before anything is sent. The box decides again when the job is there, for those who ask at once.
@@ -254,6 +270,7 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
         &id,
         folder,
         spec.git,
+        spec.compress_upload,
         &[
             ("meta", &meta),
             ("run.sh", &script),
@@ -779,6 +796,43 @@ mod tests {
         assert!(!remote.online);
         assert_eq!((remote.jobs_cpu, remote.jobs_mb), (1.5, 300));
         assert_eq!(o.jobs[0].worker.as_deref(), Some("mini"));
+    }
+
+    #[test]
+    fn compression_requires_explicit_source_without_environment_or_git() {
+        let options = || Options {
+            command: vec!["true".into()],
+            ..Options::default()
+        };
+        let plain = Spec::new(options(), &Config::default()).unwrap();
+        assert!(!plain.compress_upload);
+        let compressed = || Options {
+            compress_upload: true,
+            ..options()
+        };
+        assert!(Spec::new(compressed(), &Config::default()).unwrap().compress_upload);
+        assert!(
+            Spec::new(
+                Options {
+                    git: true,
+                    ..compressed()
+                },
+                &Config::default()
+            )
+            .is_err()
+        );
+        assert!(
+            Spec::new(
+                Options {
+                    env: vec!["BUILD_KEY=synthetic".into()],
+                    ..compressed()
+                },
+                &Config::default()
+            )
+            .is_err()
+        );
+        let config = Config::default().with_project("env=['BUILD_KEY=synthetic']").unwrap();
+        assert!(Spec::new(compressed(), &config).is_err());
     }
 
     #[test]

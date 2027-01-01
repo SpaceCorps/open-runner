@@ -58,6 +58,7 @@ jobs:
       - run: cargo build --locked
       - run: sh tests/cpu-cache.sh
       - run: sh tests/supervision.sh
+      - run: sh tests/upload.sh
       # Pull first so Docker's progress stays out of the job output under test.
       - run: docker pull debian:stable-slim
       - run: tests/e2e.sh
