@@ -66,6 +66,7 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build --locked
       - run: sh tests/cpu-cache.sh
+      - run: sh tests/project-priority.sh
       - run: sh tests/supervision.sh
       - run: sh tests/upload.sh
       - run: python3 tests/source_upload.py

@@ -444,6 +444,30 @@ out = ["dist"]
 
 Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 4 hours and `debian:stable-slim`.
 
+### Project priority on the coordinator
+
+Use the exact `project` key from `open-runner list --json`. A GitHub checkout usually has a key like
+`owner--name`, shared across worktrees. A repository registered on the box uses its registered name.
+
+```sh
+open-runner project-priority acme--game high
+open-runner project-priority acme--nightly low
+open-runner project-priority acme--game          # show the current rank
+open-runner project-priority acme--game normal   # remove the override
+```
+
+Among waiting jobs that can use the same worker, project rank comes first, then the job's own priority,
+then the order in which the coordinator accepted them. A low-priority job of a high-ranked project goes
+before even a high-priority job of a normal project. Free workers with different capabilities can still
+start other work. Changes apply on the next scheduling pass to queued and future jobs. Running jobs keep
+their resources. A continuous stream of higher-ranked work can delay lower ranks indefinitely.
+
+All projects start at normal. The coordinator stores overrides under `~/.open-runner/project-priorities/`,
+independently of cache cleanup. Any trusted operator with SSH access to the runner account can set them.
+A repository's `open-runner.toml` can set only job priority, also the value shown by `list`. This policy
+assumes trusted clients and project names. It is unsuitable for untrusted tenants. Upgrade every
+submitting client and drain jobs sent by older clients first, since each submission carries its scheduler.
+
 ## How the limits work
 
 - **Memory**: with a fixed budget `--mem` is a hard limit per job, without swap. Jobs together stay under the budget
@@ -462,8 +486,8 @@ Without settings a job gets 4 CPU threads, 8 GB of memory, 40 GB of disk, 4 hour
   ```sh
   sudo systemctl set-property open-runner.slice MemoryMax=24G MemorySwapMax=4G
   ```
-- **Priority** decides who leaves the queue first, and who gets more CPU when the box is busy (4 times per step). The
-  first job in the queue is never overtaken by a smaller one of the same or lower priority.
+- **Job priority** decides queue order within a project rank, and who gets more CPU when the box is busy
+  (4 times per step). Project rank affects waiting jobs only.
 - **Disk** is measured every few seconds and the job is stopped when it is over, so a fast writer can overshoot. A
   job has its own limit, for its folder, log and container, and its repository has one for everything together. Docker
   images are shared, so no limit counts them: `open-runner clean --docker` deletes those older than a week that nothing
