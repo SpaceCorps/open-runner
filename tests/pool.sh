@@ -76,9 +76,9 @@ cmp input "open-runner-out/$c/out"
 cmp input "open-runner-out/$c/more files"
 submit --os impossible -- 'exit 1'
 expect "$id" rejected -
-# A worker gives a repository's folders one entry, drops their build output when asked and hands out a toolchain folder.
+# A worker gives a repository's folders one entry, drops their build output unless asked to keep it and hands out a toolchain folder.
 git init -q && git remote add origin https://github.com/e2e-owner/pool.git
-own=(--worker mini --cache target --cache /usr/local/rustup --cache /usr/local/cargo/registry -e OPEN_RUNNER_KEEP_BUILD=0)
+own=(--worker mini --cache target --cache /usr/local/rustup --cache /usr/local/cargo/registry)
 submit "${own[@]}" -- 'touch target/x /usr/local/rustup/x /usr/local/cargo/registry/x; sleep 8'
 d=$id
 expect "$d" running mini
@@ -87,6 +87,11 @@ expect "$d" done mini
 submit "${own[@]}" -- 'echo "[$(ls target)][$(ls /usr/local/rustup)]"'
 expect "$id" done mini
 test "$("$run" logs "$id")" = '[][x]'
+submit "${own[@]}" -e OPEN_RUNNER_KEEP_BUILD=1 -- 'touch target/y'
+expect "$id" done mini
+submit "${own[@]}" -- 'ls target'
+expect "$id" done mini
+test "$("$run" logs "$id")" = y
 if [ "$#" -lt 2 ]; then
     project=$DEVICE/.open-runner-worker/projects/e2e-owner--pool
     test -d "$project/cache"

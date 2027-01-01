@@ -37,11 +37,6 @@ root=$work
 cat() { case "$*" in /proc/sys/kernel/random/boot_id) echo face-1234;; *) command cat "$@";; esac; }
 . ./remote/lib.sh
 job=$work/job; mkdir "$job"
-df() { printf 'Filesystem 1M-blocks Used Available Use%% Mounted on\nfixture 100000 50000 %s 50%% /\n' "$free"; }
-free=25000; keep_build_cache "$job"
-free=5000; ! keep_build_cache "$job"
-printf 'OPEN_RUNNER_KEEP_BUILD=1\n' > "$job/env"; keep_build_cache "$job"
-free=25000; printf 'OPEN_RUNNER_KEEP_BUILD=0\n' > "$job/env"; ! keep_build_cache "$job"
 # Per folder: what drop_build and make_room take. One folder is this job's, the other that of a worktree that is gone.
 # Not named after anything in lib.sh, as the shell's variables are all global.
 cache=$work/projects/p/cache
@@ -50,19 +45,30 @@ gone=$cache/folder-bb
 job=$work/jobs/j
 mkdir -p "$job"
 echo folder-aa/target-1 > "$job/caches"
-fill() { mkdir -p "$own/target-1" "$gone/target-1" "$gone/dist-1"; }
-: > "$job/env"
-fill; free=25000; drop_build p "$job"
+joint=$cache/work_target-1
+downloads=$cache/usr_local_cargo_registry-1
+fill() { mkdir -p "$own/target-1" "$gone/target-1" "$gone/work_node_modules-1" "$gone/dist-1" "$joint" "$downloads"; }
+# Unset and =0 both discard; downloads stay where there is no package cache.
+for env in '' OPEN_RUNNER_KEEP_BUILD=0; do
+    echo "$env" > "$job/env"; fill; drop_build p "$job"
+    [ ! -e "$own" ]
+    [ ! -e "$gone/target-1" ]
+    [ ! -e "$gone/work_node_modules-1" ]
+    [ -d "$gone/dist-1" ]
+    [ ! -e "$joint" ]
+    [ -d "$downloads" ]
+done
+echo http://cache.test > "$job/cache_url"; fill; drop_build p "$job"
+[ ! -e "$downloads" ]
+# =1 keeps all of it, and marks the job's folder, which other jobs then leave alone.
+printf 'OPEN_RUNNER_KEEP_BUILD=1\n' > "$job/env"; fill; drop_build p "$job"
 [ -d "$own/target-1" ]
+[ -f "$own/keep" ]
 [ -d "$gone/target-1" ]
-printf 'OPEN_RUNNER_KEEP_BUILD=0\n' > "$job/env"; drop_build p "$job"
-[ ! -e "$own" ]
-[ -d "$gone/target-1" ]
-: > "$job/env"; fill; free=5000; drop_build p "$job"
-[ ! -e "$own" ]
-[ ! -e "$gone/target-1" ]
-[ -d "$gone/dist-1" ]
-fill; : > "$gone/keep"; drop_build p "$job"
+[ -d "$joint" ]
+[ -d "$downloads" ]
+rm "$job/cache_url"
+: > "$job/env"; fill; : > "$gone/keep"; drop_build p "$job"
 [ ! -e "$own" ]
 [ -d "$gone/target-1" ]
 # Not while a job of that folder still builds.

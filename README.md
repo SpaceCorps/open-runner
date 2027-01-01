@@ -193,7 +193,7 @@ address with a token in it is refused. Submodules are fetched, Git LFS files are
 
 ## Caches
 
-A cache folder is kept between the jobs of its project. A cache inside the folder (`dist`, `.next`, `target`), and a
+A cache folder is kept between the jobs of its project (build output only on request, see below). A cache inside the folder (`dist`, `.next`, `target`), and a
 `target` folder anywhere, belongs to the folder the job was sent from, so that jobs of two worktrees don't wait for each
 other or mix their results. Jobs from the web page or on an added repository share theirs.
 
@@ -201,20 +201,18 @@ Caches outside the folder are shared by all jobs of the project, also jobs that 
 `/usr/local/cargo` Open Runner shares cargo's lock files too. rustup has no lock, and two installs into one folder can
 break it, so jobs that run at once get a toolchain cache (a folder with `rustup` in its name) each.
 
-Build output (a `target` cache, or `node_modules` in the folder) and downloaded crates stay warm by default while the
-worker has at least 10 GiB and 10% free disk; normal project limits and eviction still apply. When space is lower, a job
-that ends drops the project's idle build output (that of a folder once no job of it builds, what jobs share once no job
-of the project runs), and downloads available from the shared package cache once no job of the project runs.
-Use `--env OPEN_RUNNER_KEEP_BUILD=0` to explicitly discard your folder's build output (and what jobs share) after the
-last job, or `=1` to prefer keeping it (still subject to the project budget). Warm targets avoid recompiling dependencies
-on each sequential build.
+Build output (a `target` cache, or `node_modules` in the folder) is the exception: it is deleted when the job ends, as it
+fills a disk fast, so the next job compiles anew. That of a folder goes once no job of it builds, what jobs share once no
+job of the project runs. Crate downloads go then too while the shared package cache below is in use, and stay otherwise.
 
-When a project nears its limit, the caches of folders that no running job builds in go first, the longest unused before
-the others. That is how the warm output of a deleted worktree is reclaimed.
+`--env OPEN_RUNNER_KEEP_BUILD=1` keeps the build output (and those downloads), so that the next job of the folder starts
+warm. The last job of a folder to end decides for it. What is kept still counts against the project's limit: when a
+project nears it, the caches of folders that no running job builds in go first, the longest unused before the others,
+which is how the kept output of a deleted worktree is reclaimed. `=0` is the same as leaving it unset.
 
-Cargo locks a shared target directory. Sequential jobs of one folder reuse its warm target, and jobs of two folders have
-one each. For simultaneous Rust build/test lanes from one folder, use separate **stable** caches if actual logs show a
-target lock. For example, `--cache target-tests --env CARGO_TARGET_DIR=target-tests -- cargo test` versus
+Cargo locks a shared target directory. Jobs of two folders have one each. Jobs of one folder that run at once share one;
+if actual logs show a target lock, give them separate caches. For example,
+`--cache target-tests --env CARGO_TARGET_DIR=target-tests -- cargo test` versus
 `--cache target-release --env CARGO_TARGET_DIR=target-release -- cargo build --release`. This trades more disk for less
 lock contention; never assume every workload benefits. No scheduling or parallelism changes are made from a single CPU
 snapshot.

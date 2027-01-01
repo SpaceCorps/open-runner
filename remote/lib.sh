@@ -179,42 +179,29 @@ building() {
     )
 }
 
-# Whether the disk has room for warm build output. Fail closed with unknown space; protect both an absolute 10 GiB and
-# 10% free.
-room_left() { df -Pm "$root" | awk 'NR==2 { ok=($2>0 && $4>=10240 && $4/$2>=0.10) } END { exit !ok }'; }
-
-# Retain warm build output by default when the disk has room. The per-project cleanup still
-# enforces its normal budget immediately afterwards. Explicit 0/1 retain old operator control.
-keep_build_cache() {
-    if grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$1/env" 2>/dev/null; then return 0; fi
-    if grep -qx 'OPEN_RUNNER_KEEP_BUILD=0' "$1/env" 2>/dev/null; then return 1; fi
-    room_left
-}
-
-# As job $2 of project $1 ends: when storage is constrained or explicitly requested, delete build output (target and
-# node_modules). A folder's own goes only once no job of that folder still builds. A full disk takes that of every such
-# folder, but not of one whose last job was sent with OPEN_RUNNER_KEEP_BUILD=1; with room, =0 takes only the job's own.
-# What jobs share (sent from the web page, or on a repository of the box) goes once no job of the project runs, as do
-# crate downloads where the package cache has them. Other caches stay.
+# As job $2 of project $1 ends: delete build output (target and node_modules), unless the job was sent with
+# OPEN_RUNNER_KEEP_BUILD=1. A folder's goes only once no job of that folder still builds, and not when its last job was
+# sent with =1. What jobs share (sent from the web page, or on a repository of the box) goes once no job of the project
+# runs, as do crate downloads where the package cache has them. Other caches stay.
 drop_build() {
     # Its command is over: of two jobs that end together, the second one deletes.
     : > "$2/built"
+    keeps=
+    ! grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null || keeps=1
     mine=$(build_of "$2")
     if [ -n "$mine" ] && [ -d "$root/projects/$1/cache/$mine" ]; then
         # When it was last used: make_room takes the oldest first.
         touch "$root/projects/$1/cache/$mine"
-        if grep -qx 'OPEN_RUNNER_KEEP_BUILD=1' "$2/env" 2>/dev/null; then
+        if [ -n "$keeps" ]; then
             : > "$root/projects/$1/cache/$mine/keep"
         else
             rm -f "$root/projects/$1/cache/$mine/keep"
         fi
     fi
-    ! keep_build_cache "$2" || return 0
-    room=
-    ! room_left || room=1
+    [ -z "$keeps" ] || return 0
+    # Every folder's, so that what a job that was cut off left behind goes too.
     for c in "$root/projects/$1/cache"/folder-*; do
         [ -d "$c" ] && [ ! -L "$c" ] && [ ! -f "$c/keep" ] || continue
-        [ -z "$room" ] || [ "${c##*/}" = "$mine" ] || continue
         ! building "$1" "$2" "${c##*/}" || continue
         for b in "$c"/target-* "$c"/*_target-* "$c"/*_node_modules-*; do
             [ ! -d "$b" ] || [ -L "$b" ] || wipe "$b"
