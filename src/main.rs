@@ -9,6 +9,7 @@ mod jobs;
 mod login;
 mod metrics;
 mod origin;
+mod phases;
 mod prices;
 mod remote;
 mod repos;
@@ -566,15 +567,28 @@ fn list(host: &Host, json: bool) -> Result<()> {
         let time = j.started.map_or("-".into(), |s| {
             duration(j.ended.unwrap_or(o.machine.now).saturating_sub(s))
         });
+        let phases = if j.phases.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " [measured: {}]",
+                j.phases
+                    .iter()
+                    .map(|(key, value)| format!("{}={}", key, duration(*value)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
         println!(
-            "{:<21} {:<13} {exit:>4} {time:>7} {:>5} {:>8}  {:<16} {:<20} {}",
+            "{:<21} {:<13} {exit:>4} {time:>7} {:>5} {:>8}  {:<16} {:<20} {}{}",
             j.id,
             j.state,
             j.cpu,
             format!("{} MB", j.mem_mb),
             j.worker.as_deref().unwrap_or("-"),
             j.project,
-            j.command
+            j.command,
+            phases
         );
     }
     Ok(())

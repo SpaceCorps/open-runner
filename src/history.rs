@@ -19,6 +19,8 @@ pub struct Record {
     /// Unix seconds.
     pub started: u64,
     pub ended: u64,
+    #[serde(skip_serializing_if = "crate::phases::PhaseTimes::is_empty")]
+    pub phases: crate::phases::PhaseTimes,
     /// The CPU threads the job could use. Unknown for a GitHub runner's job.
     pub cpus: Option<f64>,
     /// Measured. Without it the cost is an estimate.
@@ -35,7 +37,11 @@ pub fn read(host: &Host) -> Result<Vec<Record>> {
 }
 
 fn parse(text: &str) -> Vec<Record> {
+    let mut phases = crate::phases::parse(text);
     let mut records: Vec<Record> = text.lines().filter_map(record).collect();
+    for record in &mut records {
+        record.phases = phases.remove(&record.id).unwrap_or_default();
+    }
     records.sort_by(|a, b| b.started.cmp(&a.started).then_with(|| a.id.cmp(&b.id)));
     records
 }
@@ -68,6 +74,7 @@ fn record(line: &str) -> Option<Record> {
         state: state.into(),
         started: started.parse().ok()?,
         ended: ended.parse().ok()?,
+        phases: Default::default(),
         cpus: cpus.parse().ok(),
         cpu_seconds: usec.parse::<u64>().ok().map(|u| u as f64 / 1e6),
         peak_bytes: peak.parse().ok().filter(|p| *p > 0),

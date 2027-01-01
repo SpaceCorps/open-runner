@@ -13,6 +13,7 @@ pub const SUPERVISE: &str = concat!(
     include_str!("../remote/cpu.sh"),
     include_str!("../remote/pool.sh"),
     include_str!("../remote/dispatch.sh"),
+    include_str!("../remote/disk-monitor.sh"),
     include_str!("../remote/supervise.sh"),
 );
 const CTL: &str = concat!(

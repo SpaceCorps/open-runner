@@ -11,6 +11,7 @@ export interface Job {
   exit: number | null;
   started: number | null;
   ended: number | null;
+  phases?: Record<string, number>;
   cpu: number;
   mem_mb: number;
   disk_mb: number;

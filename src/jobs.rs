@@ -308,6 +308,8 @@ pub struct Job {
     pub exit: Option<i32>,
     pub started: Option<u64>,
     pub ended: Option<u64>,
+    #[serde(skip_serializing_if = "crate::phases::PhaseTimes::is_empty")]
+    pub phases: crate::phases::PhaseTimes,
     pub cpu: f64,
     pub mem_mb: u64,
     pub disk_mb: u64,
@@ -369,6 +371,7 @@ impl Job {
             exit: exit.parse().ok(),
             started: started.parse().ok(),
             ended: ended.parse().ok(),
+            phases: Default::default(),
             cpu: cpu.parse().ok()?,
             mem_mb: mem.parse().ok()?,
             disk_mb: disk.parse().ok()?,
@@ -473,7 +476,11 @@ pub fn overview(host: &Host) -> Result<Overview> {
 
 fn parse_overview(text: &str) -> Overview {
     let (head, rows) = text.split_once("\n\n").unwrap_or((text, ""));
-    let jobs: Vec<Job> = rows.lines().filter_map(Job::parse).collect();
+    let mut phases = crate::phases::parse(rows);
+    let mut jobs: Vec<Job> = rows.lines().filter_map(Job::parse).collect();
+    for job in &mut jobs {
+        job.phases = phases.remove(&job.id).unwrap_or_default();
+    }
     let mut m = Machine::default();
     for (key, value) in head.lines().filter_map(|l| l.split_once(' ')) {
         let n = value.parse().unwrap_or(0);

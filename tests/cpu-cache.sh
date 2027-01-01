@@ -36,6 +36,9 @@ root=$work
 [ "$(worker_info old linux x86_64 8 1024 4096)" = 'linux x86_64 8 1024 4096 - -' ]
 cat() { case "$*" in /proc/sys/kernel/random/boot_id) echo face-1234;; *) command cat "$@";; esac; }
 . ./remote/lib.sh
+. ./remote/disk-monitor.sh
+# The mocks of docker below are shell functions, which the real timeout can't run.
+timeout() { shift 3; "$@"; }
 job=$work/job; mkdir "$job"
 # Per folder: what drop_build and make_room take. One folder is this job's, the other that of a worktree that is gone.
 # Not named after anything in lib.sh, as the shell's variables are all global.
@@ -98,8 +101,12 @@ fill
 head -c 3000000 /dev/zero > "$gone/target-1/f"
 rm "$other/built"
 without=$(kept_mb p "$job")
+# The supervisor's strict count is the same in one walk, whoever builds there (du rounds each part up).
+near() { [ $(($1 - $2)) -ge -2 ] && [ $(($1 - $2)) -le 2 ]; }
+near "$(kept_mb_strict p "$job")" "$without"
 : > "$other/built"
 [ "$(kept_mb p "$job")" -gt "$without" ]
+near "$(kept_mb_strict p "$job")" "$(kept_mb p "$job")"
 rm "$other/built"
 echo somewhere > "$other/address"
 [ "$(kept_mb p "$job")" -gt "$without" ]
@@ -115,6 +122,16 @@ named() { mkdir -p "$cache/work_node_modules-1" "$cache/work_web_node_modules-1"
 [ ! -e "$cache/work_target_tests-1" ]
 [ ! -e "$own" ]
 [ -d "$cache/usr_lib_node_modules-1" ]
+# An ended job whose container Docker could not confirm gone still counts as building there.
+mkdir -p "$other"
+printf 'PROJECT=p\n' > "$other/meta"
+echo done > "$other/state"
+echo folder-bb/target-1 > "$other/caches"
+: > "$other/.cleanup-pending"
+: > "$job/env"; fill; drop_build p "$job"
+[ -d "$gone/target-1" ]
+[ -d "$joint" ]
+rm -r "$other"
 # What no job deleted goes with the next sweep, also of a project that gets no more jobs, but not what was asked for.
 docker() { return 1; }
 named; rm -f "$cache/keep"; sweep_builds
@@ -129,6 +146,11 @@ alive() { false; }
 docker() { echo true; }
 sweep_builds
 [ -d "$cache/work_target_tests-1" ]
+# Nor while Docker does not say.
+docker() { return 124; }
+sweep_builds
+[ -d "$cache/work_target_tests-1" ]
+docker() { echo 'error: no such object: x'; return 1; }
 echo 0 > "$job/exit"; sweep_builds
 [ ! -e "$cache/work_target_tests-1" ]
 echo 'rolling CPU and bounded cache policy fixtures passed'

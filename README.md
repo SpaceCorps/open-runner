@@ -178,6 +178,12 @@ jobs go, then the caches of folders that no running job builds in (see [Caches](
 logs and results of ended jobs, oldest first. While a job runs only leftovers of other
 jobs go, and if it still doesn't fit, the job is stopped as `disk-full`.
 
+Disk accounting runs in an independent bounded probe, so an unresponsive Docker daemon or file walk
+can't indefinitely hide an exited job. Incomplete readings are unknown, not zero. A running job
+without verified disk usage for 60 seconds is stopped fail-closed; if Docker does not confirm the
+stop, its reservation stays until the attached job actually exits. Optional teardown has a bounded
+deadline; failed cleanup is logged and left for a later safe sweep.
+
 A folder you send belongs to its GitHub repository (of the remote `origin`, or the first one on GitHub), also from a
 subfolder or a linked worktree: all of them share one entry `owner--name`, with its limit and its download caches. A
 folder whose repository is not known, and a folder picked on the web page, goes by the folder's name. Either has a limit
@@ -190,6 +196,18 @@ An entry that was not added with `repo add` and has no limit set disappears, cac
 
 The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An
 address with a token in it is refused. Submodules are fetched, Git LFS files are not.
+
+### Measured job phases
+
+`list --json`, `list`, and the dashboard job details show completed phase receipts where available.
+Admission wait is measured after upload, including admission checks but not the deletion of old
+leftovers; setup covers runner-side preparation before launching Docker. Docker attached time
+includes image/startup and container execution. Container execution is independently reported only if Docker provides valid start and
+finish timestamps. Teardown starts when the attached client exits; artifact-copy time is included
+in teardown, not additive. Remote workers report their own durations (no cross-machine clock
+subtraction), plus coordinator setup, dispatch and return. Missing/older receipts remain absent;
+phase sums are not a performance estimate or replacement for billing. Completed receipts remain
+in history and are optionally sent as phase counters to OBOP.
 
 ## Caches
 
