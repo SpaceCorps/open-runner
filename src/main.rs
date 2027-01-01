@@ -9,6 +9,7 @@ mod jobs;
 mod login;
 mod metrics;
 mod origin;
+mod phases;
 mod prices;
 mod remote;
 mod repos;
@@ -421,17 +422,21 @@ fn workers(host: &Host, command: WorkerCommand) -> Result<()> {
 
 fn print_workers(pool: &[jobs::Worker]) {
     println!(
-        "{:<16} {:<8} {:<14} {:<10} {:>12} {:>18}",
-        "WORKER", "STATE", "OS", "ARCH", "CPU", "JOB MEMORY (MB)"
+        "{:<16} {:<8} {:<14} {:<10} {:>12} {:>24} {:>18}",
+        "WORKER", "STATE", "OS", "ARCH", "JOB CPU", "CPU AVG (threads/window)", "JOB MEMORY (MB)"
     );
     for w in pool {
         println!(
-            "{:<16} {:<8} {:<14} {:<10} {:>12} {:>18}",
+            "{:<16} {:<8} {:<14} {:<10} {:>12} {:>24} {:>18}",
             w.name,
             if w.online { "online" } else { "offline" },
             w.os,
             w.arch,
             format!("{}/{}", w.jobs_cpu, w.threads),
+            match (w.cpu_busy_1m, w.cpu_window_s) {
+                (Some(b), Some(s)) => format!("{b:.1}/{} ({s:.0}s)", w.threads),
+                _ => "not measured".into(),
+            },
             format!("{}/{}", w.jobs_mb, w.budget_mb)
         );
     }
@@ -465,30 +470,30 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
     };
     let cwd = std::env::current_dir()?;
     let (config, project, commit): (Config, String, String);
+    let origin;
     let source = match &args.repo {
         Some(name) => {
             let (found, settings) = repos::resolve(host, name, &args.reference)?;
             config = user.with_project(&settings)?;
             project = name.clone();
             commit = found;
+            // The folder we are in has nothing to do with a job on the box's repository.
+            origin = origin::Origin {
+                sender: jobs::this_computer(),
+                ..Default::default()
+            };
             Source::Commit(&commit)
         }
         None => {
             config = Config::load(&cwd)?;
-            project = jobs::project_name(&cwd.file_name().unwrap_or_default().to_string_lossy());
+            origin = origin::Origin::of_folder(jobs::this_computer(), &cwd);
+            let folder = cwd.file_name().unwrap_or_default().to_string_lossy();
+            project = jobs::folder_project(&origin.repository, &folder);
             Source::Folder(&cwd)
         }
     };
     let mut spec = Spec::new(options, &config)?;
     spec.max_queued = config.max_queued.filter(|_| !args.queue);
-    let origin = match source {
-        Source::Folder(folder) => origin::Origin::of_folder(jobs::this_computer(), folder),
-        // The folder we are in has nothing to do with a job on the box's repository.
-        Source::Commit(_) => origin::Origin {
-            sender: jobs::this_computer(),
-            ..Default::default()
-        },
-    };
     let (id, sent) = jobs::submit(host, &spec, &source, &project, &origin)?;
     match source {
         Source::Commit(c) => eprintln!("open-runner: {id} ({project} at {})", &c[..10]),
@@ -562,15 +567,28 @@ fn list(host: &Host, json: bool) -> Result<()> {
         let time = j.started.map_or("-".into(), |s| {
             duration(j.ended.unwrap_or(o.machine.now).saturating_sub(s))
         });
+        let phases = if j.phases.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " [measured: {}]",
+                j.phases
+                    .iter()
+                    .map(|(key, value)| format!("{}={}", key, duration(*value)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
         println!(
-            "{:<21} {:<13} {exit:>4} {time:>7} {:>5} {:>8}  {:<16} {:<20} {}",
+            "{:<21} {:<13} {exit:>4} {time:>7} {:>5} {:>8}  {:<16} {:<20} {}{}",
             j.id,
             j.state,
             j.cpu,
             format!("{} MB", j.mem_mb),
             j.worker.as_deref().unwrap_or("-"),
             j.project,
-            j.command
+            j.command,
+            phases
         );
     }
     Ok(())
@@ -624,9 +642,22 @@ fn status(host: &Host, json: bool) -> Result<()> {
     let count = |s: &str| o.jobs.iter().filter(|j| j.state == s).count();
     let gb = |mb: u64| mb as f64 / 1024.0;
     println!("{}: {} running, {} waiting", m.name, count("running"), count("queued"));
-    match m.cpu_busy {
-        Some(busy) => println!("CPU     {busy:.1} of {} threads busy, load {:.1}", m.threads, m.load),
-        None => println!("CPU     load {:.1} on {} threads", m.load, m.threads),
+    match (m.cpu_busy_1m, m.cpu_window_s, m.cpu_busy) {
+        (Some(busy), Some(window), _) => println!(
+            "CPU     {busy:.1} of {} threads busy (avg {:.0}s{}), load {:.1}",
+            m.threads,
+            window,
+            if window < 59.5 { ", warming up" } else { "" },
+            m.load
+        ),
+        (_, _, Some(busy)) => println!(
+            "CPU     {busy:.1} of {} threads busy (instant; older worker), load {:.1}",
+            m.threads, m.load
+        ),
+        _ => println!(
+            "CPU     1m average collecting samples; load {:.1} on {} threads",
+            m.load, m.threads
+        ),
     }
     println!("Memory  {:.1} of {:.1} GB free", gb(m.mem_free_mb), gb(m.mem_mb));
     if m.budget_auto {

@@ -185,6 +185,7 @@ impl App {
                     "projects": projects::load(&self.projects())?,
                     "default": prices::DEFAULT,
                     "github": prices::GITHUB_LINUX,
+                    "pricing_model_version": prices::VERSION,
                 }),
             )),
             (Method::Post, ["api", "prices"]) => {

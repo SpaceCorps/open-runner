@@ -1,0 +1,12 @@
+[
+  { "cpu": null, "seconds": 90, "rate": 0.012, "vcpus": 2, "expected": null },
+  { "cpu": -1, "seconds": 90, "rate": 0.012, "vcpus": 2, "expected": null },
+  { "cpu": 0, "seconds": 0, "rate": 0.012, "vcpus": 2, "expected": 0 },
+  { "cpu": 0.001, "seconds": 1, "rate": 0.012, "vcpus": 2, "expected": 0.012 },
+  { "cpu": 1, "seconds": 60, "rate": 0.012, "vcpus": 2, "expected": 0.012 },
+  { "cpu": 1, "seconds": 61, "rate": 0.012, "vcpus": 2, "expected": 0.024 },
+  { "cpu": 600, "seconds": 90, "rate": 0.012, "vcpus": 2, "expected": 0.06 },
+  { "cpu": 600.125, "seconds": 90, "rate": 0.012, "vcpus": 2, "expected": 0.0600125 },
+  { "cpu": 600, "seconds": 90, "rate": 0.02, "vcpus": 4, "expected": 0.05 },
+  { "cpu": 600, "seconds": 90, "rate": 0, "vcpus": 2, "expected": 0 }
+]

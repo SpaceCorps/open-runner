@@ -19,6 +19,8 @@ pub struct Record {
     /// Unix seconds.
     pub started: u64,
     pub ended: u64,
+    #[serde(skip_serializing_if = "crate::phases::PhaseTimes::is_empty")]
+    pub phases: crate::phases::PhaseTimes,
     /// The CPU threads the job could use. Unknown for a GitHub runner's job.
     pub cpus: Option<f64>,
     /// Measured. Without it the cost is an estimate.
@@ -37,7 +39,11 @@ pub fn read(host: &Host) -> Result<Vec<Record>> {
 }
 
 fn parse(text: &str) -> Vec<Record> {
+    let mut phases = crate::phases::parse(text);
     let mut records: Vec<Record> = text.lines().filter_map(record).collect();
+    for record in &mut records {
+        record.phases = phases.remove(&record.id).unwrap_or_default();
+    }
     records.sort_by(|a, b| b.started.cmp(&a.started).then_with(|| a.id.cmp(&b.id)));
     records
 }
@@ -72,6 +78,7 @@ fn record(line: &str) -> Option<Record> {
         state: state.into(),
         started: started.parse().ok()?,
         ended: ended.parse().ok()?,
+        phases: Default::default(),
         cpus: cpus.parse().ok(),
         cpu_seconds: usec.parse::<u64>().ok().map(|u| u as f64 / 1e6),
         peak_bytes: peak.parse().ok().filter(|p| *p > 0),
@@ -135,7 +142,8 @@ mod tests {
         let records = parse(
             "a\topen-runner\t\tfolder\tdone\t10\t20\t4\t2500000\t1048576\tPC\techo a\tC:\\git\\app\n\
              b\tgithub\torg/app\t\tfailed\t30\t90\t\t\t\tbox-1\tCI / test\n\
-             cut\topen-runner\t\tp\tlost\t10\t\t4\t\t\t\tx\nnonsense\n",
+             cut\topen-runner\t\tp\tlost\t10\t\t4\t\t\t\tx\nnonsense\n\
+             phase\ta\tsetup_s\t3\nphase\tb\tteardown_s\t8\n",
         );
         assert_eq!(records.len(), 2);
         let (gh, own) = (&records[0], &records[1]);
@@ -145,5 +153,7 @@ mod tests {
         assert_eq!((own.cpu_seconds, own.peak_bytes), (Some(2.5), Some(1 << 20)));
         assert_eq!((own.title.as_str(), own.folder.as_str()), ("echo a", r"C:\git\app"));
         assert_eq!(gh.folder, "");
+        // Phases come on lines of their own, for a line with a folder and for one from before folders.
+        assert_eq!((own.phases["setup_s"], gh.phases["teardown_s"]), (3, 8));
     }
 }

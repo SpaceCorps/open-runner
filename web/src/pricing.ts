@@ -40,10 +40,12 @@ export const hosted = (job: CostJob, prices: Prices) =>
  * The CPU time at its price, and at least the price of the job's minutes. So a job that mostly waits, and holds its place
  * on the machine, is never cheaper here than on a runner of the same minutes. Null without a measurement.
  */
-export const cost = (job: CostJob, prices: Prices): number | null =>
-  job.cpu_seconds === null
-    ? null
-    : Math.max(job.cpu_seconds * perCpuSecond(prices), hosted(job, prices));
+export const cost = (job: CostJob, prices: Prices): number | null => {
+  const cpu = job.cpu_seconds;
+  if (cpu === null || !Number.isFinite(cpu) || cpu < 0) return null;
+  const estimate = Math.max(cpu * perCpuSecond(prices), hosted(job, prices));
+  return Number.isFinite(estimate) ? estimate : null;
+};
 
 export interface Total {
   jobs: number;

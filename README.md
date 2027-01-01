@@ -120,7 +120,12 @@ open-runner status --json                              # includes workers and re
 open-runner worker remove mini-02                       # when idle
 ```
 
-The web page shows worker availability, CPU and memory reservations, and the worker for each job.
+The web page shows worker availability, CPU and memory reservations, and the worker for each job. `status` and
+`status --json` also show `cpu_busy_1m` (mean busy threads) and `cpu_window_s` (actual observed seconds up to 60),
+calculated from cumulative Linux CPU counters on existing status and worker health requests. First readings, reboots,
+and gaps in sampling show a shorter measured window or no value until enough samples arrive. It does not conflate Linux
+load (including disk wait) with CPU busy threads, and starts no additional polling daemon. Older payloads may only
+supply an instantaneous `cpu_busy` reading, explicitly labelled as such.
 You can set the same filters under **New job → Worker, image, limits and results** or in
 `open-runner.toml`:
 
@@ -169,19 +174,68 @@ open-runner clean --docker                                       # images and bu
 
 The limit counts everything on the box that belongs to the repository: its copy, its caches, and the folders, logs and
 results of its jobs. When a job starts and more than 80 % is in use, Open Runner makes room: first the folders of ended
-jobs go, then the caches, then the logs and results of ended jobs, oldest first. While a job runs only leftovers of other
+jobs go, then the caches of folders that no running job builds in (see [Caches](#caches)), then all caches, then the
+logs and results of ended jobs, oldest first. While a job runs only leftovers of other
 jobs go, and if it still doesn't fit, the job is stopped as `disk-full`.
 
-A folder you send has a limit too, under the folder's name: 100 GB until you change it with `repo set`.
+Disk accounting runs in an independent bounded probe, so an unresponsive Docker daemon or file walk
+can't indefinitely hide an exited job. Incomplete readings are unknown, not zero. A running job
+without verified disk usage for 60 seconds is stopped fail-closed; if Docker does not confirm the
+stop, its reservation stays until the attached job actually exits. Optional teardown has a bounded
+deadline; failed cleanup is logged and left for a later safe sweep.
+
+A folder you send belongs to its GitHub repository (of the remote `origin`, or the first one on GitHub), also from a
+subfolder or a linked worktree: all of them share one entry `owner--name`, with its limit and its download caches. A
+folder whose repository is not known, and a folder picked on the web page, goes by the folder's name. Either has a limit
+of 100 GB until you change it with `repo set`. While several jobs of one repository run, each is checked against the
+limit with what is kept and what it uses itself, not with the other running jobs' files, so together they can use more.
+A repository added with `repo add` keeps its own entry, under the name it was given.
+
+An entry that was not added with `repo add` and has no limit set disappears, caches included, once its last job is gone
+(7 days after it ended, or with `open-runner clean`), when the next job starts or `clean` runs.
 
 The box clones with its own access. For a private repository, give its user a deploy key or a git credential helper. An
 address with a token in it is refused. Submodules are fetched, Git LFS files are not.
 
+### Measured job phases
+
+`list --json`, `list`, and the dashboard job details show completed phase receipts where available.
+Admission wait is measured after upload, including admission checks but not the deletion of old
+leftovers; setup covers runner-side preparation before launching Docker. Docker attached time
+includes image/startup and container execution. Container execution is independently reported only if Docker provides valid start and
+finish timestamps. Teardown starts when the attached client exits; artifact-copy time is included
+in teardown, not additive. Remote workers report their own durations (no cross-machine clock
+subtraction), plus coordinator setup, dispatch and return. Missing/older receipts remain absent;
+phase sums are not a performance estimate or replacement for billing. Completed receipts remain
+in history and are optionally sent as phase counters to OBOP.
+
 ## Caches
 
-A cache folder is kept between the jobs of its project, with two exceptions, as they fill a disk fast. Build output (a
-cache named `target`) is deleted once no job of the project runs, so the next job compiles anew. Crate downloads are
-deleted too while the shared package cache below is in use. `--env OPEN_RUNNER_KEEP_BUILD=1` keeps both.
+A cache folder is kept between the jobs of its project (build output only on request, see below). A cache inside the folder (`dist`, `.next`, `target`), and a
+`target` folder anywhere, belongs to the folder the job was sent from, so that jobs of two worktrees don't wait for each
+other or mix their results. Jobs from the web page or on an added repository share theirs.
+
+Caches outside the folder are shared by all jobs of the project, also jobs that run at once. For cargo's downloads in
+`/usr/local/cargo` Open Runner shares cargo's lock files too. rustup has no lock, and two installs into one folder can
+break it, so jobs that run at once get a toolchain cache (a folder with `rustup` in its name) each.
+
+Build output is the exception: a `target` cache (also `target-tests` and the like inside the folder), or `node_modules`
+in the folder, is deleted when the job ends, as it fills a disk fast, so the next job compiles anew. That of a folder goes
+once no job of it builds, what jobs share once no job of the project runs. Crate downloads go then too while the shared
+package cache below is in use, and stay otherwise. What a job that was cut off left behind goes when the next job starts,
+whatever its project, or with `open-runner clean`.
+
+`--env OPEN_RUNNER_KEEP_BUILD=1` keeps the build output (and those downloads), so that the next job of the folder starts
+warm. The last job of a folder to end decides for it, and the last job of the project for what jobs share. What is kept still counts against the project's limit: when a
+project nears it, the caches of folders that no running job builds in go first, the longest unused before the others,
+which is how the kept output of a deleted worktree is reclaimed. `=0` is the same as leaving it unset.
+
+Cargo locks a shared target directory. Jobs of two folders have one each. Jobs of one folder that run at once share one;
+if actual logs show a target lock, give them separate caches. For example,
+`--cache target-tests --env CARGO_TARGET_DIR=target-tests -- cargo test` versus
+`--cache target-release --env CARGO_TARGET_DIR=target-release -- cargo build --release`. This trades more disk for less
+lock contention; never assume every workload benefits. No scheduling or parallelism changes are made from a single CPU
+snapshot.
 
 ## Metrics to obop
 
@@ -307,17 +361,26 @@ a fifth of the hourly call limit. One fine-grained token covers the repositories
 The page's "Costs" shows what each job would theoretically cost, on a calendar with totals per day, week and month for each
 organization (the owner of the job's repository; a sent folder without a known repository is "No repository").
 
-The default price is $0.009 per minute for 2 vCPUs, so $0.000075 per CPU second, and a job costs at least $0.009 for each
-started minute. That is 1.5 times GitHub's standard Linux x64 runner
-([$0.006 per minute for 2 cores](https://docs.github.com/en/billing/reference/actions-runner-pricing), and $0.082 for 32
-cores, $0.0026 per core, as listed on 2026-12-30). The factor is for a faster machine: in PassMark's single thread rating a
-Ryzen 9 9955HX scores about 4390 and an EPYC 7763, a CPU of hosted runners, about 2520, and jobs timed on both ran 1.3 to
-1.4 times as fast. You can change the price on the page (it is kept in `~/.config/open-runner/prices.toml`).
+The default commercial estimate (model v2) is **$0.012 per minute for the 2-vCPU reference runner**, or $0.0001
+per measured CPU second. The job estimate is the greater of CPU time × $0.0001 and $0.012 × ceil(elapsed seconds/60).
+This is twice GitHub's [standard private-repository Linux x64 list rate](https://docs.github.com/en/billing/reference/actions-runner-pricing)
+($0.006/min for [2 vCPU/8 GB](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), checked 2026-12-31).
+AMD's [Ryzen 9 9955HX](https://www.amd.com/en/products/processors/laptop/ryzen/9000-series/amd-ryzen-9-9955hx.html)
+has 16 cores/32 threads. PassMark's submitted single-thread scores for
+[9955HX](https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+9+9955HX&id=6664) (4,393) and
+[EPYC 7763](https://www.cpubenchmark.net/cpu.php?cpu=AMD+EPYC+7763) (2,518), as of 2026-12-31, give roughly 1.74x
+for that synthetic measure; the latter is an illustrative server CPU, not a guaranteed GitHub host. The 2× rate is a provisional commercial choice, **not**
+an established 2× build speedup; GitHub does not promise a specific CPU model. Compare completed like-for-like builds
+and test runs before changing the factor. The rate is configurable on Costs; `~/.config/open-runner/prices.toml` stores
+an explicit chosen/schema-versioned rate. Existing chosen prices are preserved.
 
-CPU time and peak memory are read from each job's cgroup while it runs (cgroup v2, Docker on the same system as the job's
-folder). A job without a measurement, such as an older one, is marked as an estimate: it counts as if it had kept 2 CPUs
-busy, or its `--cpu` limit if lower. The history is kept in `~/.open-runner/history` on the box, one small file per job,
-and stays when jobs are deleted.
+CPU time and peak memory are read from each job's cgroup (cgroup v2, Docker on the worker). A job without a valid CPU
+measurement is counted but has **no cost** or CPU estimate; the UI and OBOP use the same policy. Memory, storage and
+energy are not separately priced: the wall-time floor accounts for occupying the runner, rather than a measured
+full cost of ownership. Started minutes round up; fractional CPU seconds are priced without per-job cent rounding.
+The dashboard recalculates historic estimates at the current configured rate. Already delivered OBOP counters retain
+their original rate; new cost samples include `pricing_model=2`. This is a theoretical estimate, not actual invoicing.
+The history is kept in `~/.open-runner/history` on the box, one small file per job, and stays when jobs are deleted.
 
 #### Projects
 

@@ -72,7 +72,12 @@ pub fn send(records: &[Record], prices: Prices) -> Result<()> {
         per_minute: prices.per_minute,
         vcpus: prices.vcpus,
     };
-    let (sent, result) = connection.deliver(&jobs, price);
+    let phases = records
+        .iter()
+        .filter(|r| !r.phases.is_empty())
+        .map(|r| (r.id.clone(), &r.phases))
+        .collect();
+    let (sent, result) = connection.deliver_with_phases(&jobs, price, &phases);
     if sent > 0 {
         connection.save(&path)?;
     }

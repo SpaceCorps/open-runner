@@ -80,7 +80,21 @@ jobs:
         with:
           persist-credentials: false
       - name: Export locked inputs for the trusted Apple silicon build
-        run: git archive -o mac-source.tar.gz HEAD Cargo.toml Cargo.lock build.rs src remote web/dist
+        run: |
+          git archive -o mac-source.tar.gz HEAD Cargo.toml Cargo.lock build.rs src remote crates tests web/dist web/src/pricing-cases.json
+          python3 - <<'PY'
+          import tarfile
+          required = {
+              "Cargo.toml", "Cargo.lock", "build.rs",
+              "crates/box-names/Cargo.toml", "crates/obop-metrics/Cargo.toml", "crates/package-cache/Cargo.toml",
+              "tests/box-names-tests/Cargo.toml", "tests/obop-metrics-tests/Cargo.toml",
+              "tests/package-cache-tests/Cargo.toml",
+              "remote/cpu.sh", "web/dist/index.html", "web/src/pricing-cases.json",
+          }
+          with tarfile.open("mac-source.tar.gz", "r:gz") as archive:
+              missing = required.difference(archive.getnames())
+          assert not missing, f"Incomplete Mac source archive: {sorted(missing)}"
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-aarch64-apple-darwin

@@ -4,7 +4,8 @@ Use a clean checkout and a reviewed commit on main. The release workflow never h
 or access to a signing machine. CI builds are intermediate files. Distribute only the signed GitHub Release.
 
 1. Match the version in Cargo.toml and Cargo.lock. Refresh third-party notices when dependencies change.
-   Merge the pull request and check CI on the exact commit.
+   Merge the pull request and check CI on the exact commit. Optional reviewed highlights in
+   `docs/releases/vX.Y.Z.md` are included by the publisher before its generated notes.
 2. Fetch main, review the commit and create a stable tag. For 0.2.0 the commands are
    `git tag -a v0.2.0 origin/main -m "Open Runner 0.2.0"` and `git push origin refs/tags/v0.2.0`.
 3. Wait for [Release](https://github.com/SpaceCorps/open-runner/actions/workflows/release.yml).
