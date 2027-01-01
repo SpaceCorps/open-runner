@@ -508,15 +508,14 @@ fn run(host: &Host, user: Config, args: RunArgs) -> Result<u8> {
                 sent.bytes as f64 / 1e6
             );
             eprintln!(
-                "open-runner: upload {:.3}s ({:.1} MB raw tar, {}{})",
+                "open-runner: upload {:.3}s ({:.1} MB raw tar, {}; not on-wire bytes)",
                 sent.elapsed_ms as f64 / 1000.0,
                 sent.tar_bytes as f64 / 1e6,
                 if spec.compress_upload {
                     "SSH compression requested"
                 } else {
                     "default transport"
-                },
-                "; not on-wire bytes"
+                }
             )
         }
     }

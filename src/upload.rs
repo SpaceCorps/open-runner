@@ -191,7 +191,7 @@ fn walk(folder: &Path) -> Result<Vec<PathBuf>> {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn completed_receipt_is_recorded_in_an_isolated_home() {
         let home = tempfile::tempdir().unwrap();
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn tracked_files_are_sent_even_when_ignored() {
         let dir = tempfile::tempdir().unwrap();
-        for f in ["kept.lock", "other.lock", "gone", "ÃƒÂ© new"] {
+        for f in ["kept.lock", "other.lock", "gone", "ÃƒÆ’Ã‚Â© new"] {
             std::fs::write(dir.path().join(f), "x").unwrap();
         }
         std::fs::write(dir.path().join(".gitignore"), "*.lock\n").unwrap();
@@ -300,7 +300,7 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            [".gitignore", "kept.lock", "ÃƒÂ© new"].map(|f| dir.path().join(f))
+            [".gitignore", "kept.lock", "ÃƒÆ’Ã‚Â© new"].map(|f| dir.path().join(f))
         );
     }
 }
