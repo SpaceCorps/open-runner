@@ -1451,7 +1451,7 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000007: function(arg0) {
-            // Cast intrinsic for `RustStruct { name: "TaskManager", unique_crate_identifier: "rtm-web-8a454e348dfe7293" } -> Externref`.
+            // Cast intrinsic for `RustStruct { name: "TaskManager", unique_crate_identifier: "rtm-web-5c976195124cd00d" } -> Externref`.
             const ret = TaskManager.__wrap(arg0);
             return ret;
         },
