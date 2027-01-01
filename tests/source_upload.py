@@ -88,7 +88,12 @@ class Upload(unittest.TestCase):
         deadline = time.monotonic() + 5
         extractor = None
         while time.monotonic() < deadline:
-            descendants = Path(f"/proc/{child.pid}/task/{child.pid}/children").read_text().split()
+            scan = subprocess.run(
+                ["ps", "-o", "pid=", "--ppid", str(child.pid)],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertIn(scan.returncode, (0, 1))
+            descendants = scan.stdout.split()
             for pid in descendants:
                 proc = Path("/proc") / pid
                 try:
