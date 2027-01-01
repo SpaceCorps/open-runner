@@ -2,7 +2,6 @@ import { describe, expect, test } from "vite-plus/test";
 import priceCases from "./pricing-cases.json";
 
 import {
-  byOwner,
   calendar,
   cost,
   hosted,
@@ -23,6 +22,7 @@ const job = (more: Partial<CostJob>): CostJob => ({
   kind: "open-runner",
   owner: "org",
   repository: "org/app",
+  folder: "",
   state: "done",
   started: at(2026, 12, 29),
   ended: at(2026, 12, 29) + 90,
@@ -66,13 +66,9 @@ describe("prices", () => {
     expect(hosted(job({ ended: at(2026, 12, 29) }), github)).toBe(0);
   });
 
-  test("totals leave out what was not measured, per organization", () => {
+  test("totals leave out what was not measured", () => {
     const jobs = [job({ cpu_seconds: 100 }), job({ owner: "other", cpu_seconds: 900 }), job({})];
     expect(total(jobs, github, github)).toMatchObject({ jobs: 3, unmeasured: 1, cpuSeconds: 1000 });
-    expect(byOwner(jobs, github, github).map((o) => [o.owner, o.jobs])).toEqual([
-      ["other", 1],
-      ["org", 2],
-    ]);
   });
 
   test("money", () => {

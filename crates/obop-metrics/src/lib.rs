@@ -38,6 +38,8 @@ pub struct Job<'a> {
     pub id: &'a str,
     /// The organization, "" when it is not known.
     pub owner: &'a str,
+    /// The project it belongs to, "" when it is in none or that is not known.
+    pub project: &'a str,
     /// Unix seconds.
     pub started: u64,
     pub ended: u64,
@@ -105,6 +107,9 @@ pub fn samples_with_phases(job: &Job, price: Price, phases: Option<&PhaseTimes>)
         .into_iter()
         .map(|(name, value)| {
             let mut sample = json!({"kind": "counter", "name": name, "value": value, "tags": {"org": org}});
+            if !job.project.is_empty() {
+                sample["tags"]["project"] = job.project.into();
+            }
             if name == "cost_usd" {
                 sample["tags"]["pricing_model"] = json!(PRICE_MODEL_VERSION.to_string());
             }
@@ -238,6 +243,7 @@ mod phase_tests {
         let job = Job {
             id: "x",
             owner: "a",
+            project: "",
             started: 1,
             ended: 2,
             cpu_seconds: None,

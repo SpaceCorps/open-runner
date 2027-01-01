@@ -1,5 +1,6 @@
 /** The calls of `open-runner web`. The fields are those of the Rust structs, in src/jobs.rs and src/repos.rs. */
 import type { CostJob, Prices } from "./pricing.ts";
+import type { Project } from "./projects.ts";
 
 export interface Job {
   id: string;
@@ -167,6 +168,7 @@ export interface ActionsReport {
 }
 
 export interface Costs {
+  projects: Project[];
   jobs: CostJob[];
   prices: Prices;
   /** The price until another is saved. */
@@ -203,6 +205,7 @@ export const api = {
   logout: () => post("logout"),
   costs: () => get<Costs>("costs"),
   setPrices: (prices: Prices) => post("prices", prices),
+  setProjects: (was: Project[], next: Project[]) => post("projects", [was, next]),
   overview: () => get<Overview>("overview"),
   actions: () => get<ActionsReport>("actions"),
   repos: () => get<{ repos: Repo[]; docker: DockerUse[] }>("repos"),

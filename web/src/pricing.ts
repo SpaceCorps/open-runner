@@ -7,6 +7,8 @@ export interface CostJob {
   /** The owner of the repository, "" when the job was on no known repository. */
   owner: string;
   repository: string;
+  /** The folder it was sent from, "" when it was not sent from one or that is not known. */
+  folder: string;
   state: string;
   started: number;
   ended: number;
@@ -67,23 +69,6 @@ export function total(jobs: CostJob[], prices: Prices, github: Prices): Total {
     sum.hosted += hosted(job, github);
   }
   return sum;
-}
-
-/** The totals of each organization, the most expensive first. */
-export function byOwner(
-  jobs: CostJob[],
-  prices: Prices,
-  github: Prices,
-): (Total & { owner: string })[] {
-  const owners = new Map<string, CostJob[]>();
-  for (const job of jobs) {
-    const mine = owners.get(job.owner);
-    if (mine) mine.push(job);
-    else owners.set(job.owner, [job]);
-  }
-  return [...owners]
-    .map(([owner, theirs]) => ({ owner, ...total(theirs, prices, github) }))
-    .sort((a, b) => b.cost - a.cost || a.owner.localeCompare(b.owner));
 }
 
 export type Unit = "day" | "week" | "month";

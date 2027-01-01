@@ -147,7 +147,7 @@ collect_history() {
     mkdir -p "$root/history"
     for d in "$jobs"/*/; do
         d=${d%/}
-        [ -f "$d/meta" ] && [ ! -f "$root/history/${d##*/}" ] && ended "$d" && remember "$d"
+        [ -f "$d/meta" ] && ! recorded "$d" && ended "$d" && remember "$d"
     done
     since=@0
     [ ! -f "$root/history/.collected" ] || since=@$(($(stat -c %Y "$root/history/.collected") - 86400))

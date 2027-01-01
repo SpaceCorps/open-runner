@@ -1,30 +1,15 @@
 import { useEffect, useState } from "react";
-import {
-  Badge,
-  Button,
-  Callout,
-  Card,
-  cn,
-  Field,
-  Input,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-  typeScale,
-} from "@spacecorps/components/ui";
+import { Button, Callout, Card, cn, Field, Input, typeScale } from "@spacecorps/components/ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { api, type Costs as Report } from "./api.ts";
+import { Breakdown, NO_PROJECT, NO_REPOSITORY } from "./Breakdown.tsx";
 import { CostGraph } from "./CostGraph.tsx";
-import { gb, span, words } from "./format.ts";
-import { FormDialog, Loading, text } from "./parts.tsx";
+import { CostGroups, type Row } from "./CostGroups.tsx";
+import { CostJobs } from "./CostJobs.tsx";
+import { Confirm, FormDialog, Loading, text } from "./parts.tsx";
 import {
-  byOwner,
   calendar,
-  cost,
   perCpuSecond,
   PRICE_SOURCE,
   shift,
@@ -35,11 +20,10 @@ import {
   type CostJob,
   type Unit,
 } from "./pricing.ts";
+import { Assign, AssignDialog, NameDialog, type Target } from "./ProjectDialogs.tsx";
+import { grouped, leading, projectOf, ruled, type Crumb, type Project } from "./projects.ts";
 
 const UNITS: Unit[] = ["day", "week", "month"];
-const FEW = 50;
-const NOBODY = "No repository";
-
 const day = (d: Date) => d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 function periodName(unit: Unit, date: Date): string {
@@ -52,19 +36,6 @@ function periodName(unit: Unit, date: Date): string {
   return `${day(from)}${year} – ${day(last)} ${last.getFullYear()}`;
 }
 
-/** Whose job it was, when it started and where it ran. */
-function details(job: CostJob): string {
-  const started = new Date(job.started * 1000).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  const where = job.kind === "github" ? `GitHub runner ${job.runner}` : job.runner;
-  const state = job.state === "done" || !job.state ? "" : words(job.state);
-  return [job.repository, started, where, state].filter(Boolean).join(" · ");
-}
-
 /** What the box last said, shown at once when the page is opened again while it is read anew. */
 let last: Report | undefined;
 
@@ -74,8 +45,15 @@ export function Costs() {
   const [unit, setUnit] = useState<Unit>("month");
   const [date, setDate] = useState(() => startOf("day", new Date()));
   const [pricing, setPricing] = useState(false);
-  const [all, setAll] = useState(false);
-  /** Counts up when the price has changed, to read it again. */
+  const [view, setView] = useState<"organizations" | "projects">("organizations");
+  /** The steps of the side panel, none when it is shut. */
+  const [crumbs, setCrumbs] = useState<Crumb[]>([]);
+  const [assigning, setAssigning] = useState<Target>();
+  /** The project being renamed, or "" for a new one. */
+  const [naming, setNaming] = useState<string>();
+  const [removing, setRemoving] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  /** Counts up when the price or the projects have changed, to read them again. */
   const [changed, setChanged] = useState(0);
 
   useEffect(() => {
@@ -117,6 +95,48 @@ export function Costs() {
   const to = shift(unit, date, 1).getTime();
   const own =
     prices.per_minute !== report.default.per_minute || prices.vcpus !== report.default.vcpus;
+
+  const projects = report.projects;
+  const save = async (next: Project[]) => {
+    setSaving(true);
+    try {
+      await api.setProjects(projects, next);
+      last = { ...report, projects: next };
+      setReport(last);
+    } finally {
+      setSaving(false);
+      // Also after a refusal: the projects were changed elsewhere, and are to be read again.
+      setChanged((n) => n + 1);
+    }
+  };
+  const byProject = view === "projects";
+  const what = byProject ? "project" : "organization";
+  const keyOf = (job: CostJob) => (byProject ? projectOf(job, projects) : job.owner);
+  const label = (key: string) => key || (byProject ? NO_PROJECT : NO_REPOSITORY);
+
+  const groups = grouped(shown, keyOf, prices, github);
+  // Every project has a row, also one without jobs in this period, so that it can be opened.
+  const idle = byProject
+    ? projects
+        .filter((p) => !groups.some((g) => g.key === p.name))
+        .map((p) => ({ key: p.name, ...total([], prices, github) }))
+    : [];
+  const rows: Row[] = [...groups, ...idle].map((g) => ({
+    ...g,
+    label: label(g.key),
+    open: () => setCrumbs([{ kind: what, value: g.key, label: label(g.key) }]),
+    action:
+      !byProject && g.key ? (
+        <Assign
+          pick={setAssigning}
+          target={{
+            kind: "organizations",
+            value: g.key,
+            now: ruled(projects, "organizations", g.key),
+          }}
+        />
+      ) : undefined,
+  }));
 
   return (
     <div className="flex flex-col gap-6 p-4 md:p-6">
@@ -180,7 +200,15 @@ export function Costs() {
         </div>
       </div>
 
-      <CostGraph jobs={jobs} unit={unit} day={date} prices={prices} />
+      <CostGraph
+        jobs={jobs}
+        unit={unit}
+        day={date}
+        prices={prices}
+        keys={leading(jobs, keyOf, prices)}
+        keyOf={keyOf}
+        label={label}
+      />
 
       <Card className="p-2">
         <div className="grid grid-cols-8 gap-1" aria-label="Calendar">
@@ -245,51 +273,37 @@ export function Costs() {
       </Card>
 
       <section aria-labelledby="owners" className="flex flex-col gap-3">
-        <h2 id="owners" className={typeScale.section}>
-          Organizations
-        </h2>
-        {shown.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="owners" className={typeScale.section}>
+            {byProject ? "Projects" : "Organizations"}
+          </h2>
+          <div className="flex flex-wrap gap-1">
+            {byProject ? (
+              <Button size="sm" variant="ghost" onClick={() => setNaming("")}>
+                New project
+              </Button>
+            ) : null}
+            <div className="flex gap-1" role="group" aria-label="Sort by">
+              {(["organizations", "projects"] as const).map((v) => (
+                <Button
+                  key={v}
+                  size="sm"
+                  variant={v === view ? "default" : "outline"}
+                  aria-pressed={v === view}
+                  onClick={() => setView(v)}
+                >
+                  {v === "projects" ? "Projects" : "Organizations"}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </div>
+        {rows.length === 0 ? (
           <Card className="p-8 text-center text-muted-foreground">
-            No jobs ended in this {unit}.
+            {byProject ? "There are no projects yet." : `No jobs ended in this ${unit}.`}
           </Card>
         ) : (
-          <Card>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Organization</TableHead>
-                  <TableHead>Jobs</TableHead>
-                  <TableHead className="max-sm:hidden">CPU time</TableHead>
-                  <TableHead>Cost</TableHead>
-                  <TableHead className="max-md:hidden">On GitHub's 2-core runner</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {[...byOwner(shown, prices, github), { owner: null, ...sum }].map((o) => (
-                  <TableRow
-                    key={o.owner ?? "total "}
-                    className={cn(o.owner === null && "font-medium")}
-                  >
-                    <TableCell>{o.owner === null ? "Total" : o.owner || NOBODY}</TableCell>
-                    <TableCell className="tabular-nums">
-                      {o.jobs}
-                      {o.unmeasured ? (
-                        <span className="text-muted-foreground">
-                          {" "}
-                          ({o.unmeasured} not measured)
-                        </span>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="tabular-nums max-sm:hidden">
-                      {span(o.cpuSeconds)}
-                    </TableCell>
-                    <TableCell className="tabular-nums">{usd(o.cost)}</TableCell>
-                    <TableCell className="tabular-nums max-md:hidden">{usd(o.hosted)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
+          <CostGroups first={byProject ? "Project" : "Organization"} rows={rows} sum={sum} hosted />
         )}
       </section>
 
@@ -298,57 +312,7 @@ export function Costs() {
           <h2 id="costed" className={typeScale.section}>
             Jobs
           </h2>
-          <Card>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Job</TableHead>
-                  <TableHead className="max-sm:hidden">Took</TableHead>
-                  <TableHead>CPU seconds</TableHead>
-                  <TableHead className="max-md:hidden">Peak memory</TableHead>
-                  <TableHead>Cost</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {shown.slice(0, all ? undefined : FEW).map((j) => (
-                  <TableRow key={j.id}>
-                    <TableCell className="w-full max-w-0">
-                      <span className="block min-w-40 truncate" title={j.title}>
-                        {j.title}
-                      </span>
-                      <span
-                        className={cn(typeScale.caption, "block truncate text-muted-foreground")}
-                        title={details(j)}
-                      >
-                        {details(j)}
-                      </span>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums max-sm:hidden">
-                      {span(j.ended - j.started)}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums">
-                      {j.cpu_seconds === null ? (
-                        <Badge variant="outline">not measured</Badge>
-                      ) : (
-                        j.cpu_seconds.toFixed(1)
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums max-md:hidden">
-                      {j.peak_bytes === null ? "—" : gb(Math.round(j.peak_bytes / 2 ** 20))}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums">
-                      {j.cpu_seconds === null ? "—" : usd(cost(j, prices) ?? 0)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-          {shown.length > FEW ? (
-            <Button size="sm" variant="ghost" className="self-start" onClick={() => setAll(!all)}>
-              {all ? "Show fewer" : `Show all ${shown.length}`}
-            </Button>
-          ) : null}
+          <CostJobs jobs={shown} prices={prices} />
         </section>
       )}
 
@@ -361,6 +325,57 @@ export function Costs() {
         recalculates these theoretical historic estimates; previously sent OBOP counters stay at
         their original price.
       </p>
+
+      <Breakdown
+        crumbs={crumbs}
+        go={setCrumbs}
+        jobs={shown}
+        period={periodName(unit, date)}
+        projects={projects}
+        prices={prices}
+        github={github}
+        pick={setAssigning}
+        rename={setNaming}
+        remove={setRemoving}
+        drop={(next) => void save(next).catch((e: unknown) => setTrouble(text(e)))}
+        saving={saving}
+      />
+      {assigning ? (
+        <AssignDialog
+          target={assigning}
+          projects={projects}
+          save={save}
+          close={() => setAssigning(undefined)}
+        />
+      ) : null}
+      {naming === undefined ? null : (
+        <NameDialog
+          project={naming || undefined}
+          projects={projects}
+          save={save}
+          close={() => setNaming(undefined)}
+          done={(name) =>
+            setCrumbs((steps) =>
+              steps.map((c) =>
+                c.kind === "project" && c.value === naming ? { ...c, value: name, label: name } : c,
+              ),
+            )
+          }
+        />
+      )}
+      {removing === undefined ? null : (
+        <Confirm
+          title={`Delete the project ${removing}?`}
+          button="Delete"
+          close={() => setRemoving(undefined)}
+          action={async () => {
+            await save(projects.filter((p) => p.name !== removing));
+            setCrumbs([]);
+          }}
+        >
+          Its jobs and their costs stay. They only no longer count as this project.
+        </Confirm>
+      )}
 
       {pricing ? (
         <FormDialog

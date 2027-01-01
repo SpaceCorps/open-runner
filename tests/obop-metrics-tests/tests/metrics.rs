@@ -10,6 +10,7 @@ fn job(id: &'static str, ended: u64, cpu_seconds: Option<f64>) -> Job<'static> {
     Job {
         id,
         owner: "acme",
+        project: "",
         started: ended - 90,
         ended,
         cpu_seconds,
@@ -27,6 +28,13 @@ fn a_job_is_three_counters_of_its_organization() {
     assert_eq!(sent[2]["tags"]["org"], "acme");
     assert_eq!(sent[2]["tags"]["pricing_model"], "2");
     assert!((sent[2]["value"].as_f64().unwrap() - 0.06).abs() < 1e-9);
+    assert!(sent[2]["tags"].get("project").is_none());
+    let mine = Job {
+        project: "Shop",
+        ..job("c", 1000, None)
+    };
+    let tagged: serde_json::Value = serde_json::from_str(&samples(&mine, PRICE)[0].1).unwrap();
+    assert_eq!(tagged["tags"], serde_json::json!({"org": "acme", "project": "Shop"}));
     // Without a measurement it is only counted.
     assert_eq!(samples(&job("b", 1000, None), PRICE).len(), 1);
 }

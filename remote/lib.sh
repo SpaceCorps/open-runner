@@ -98,6 +98,21 @@ keep() { # name of the line, its fields
     shift
     (IFS=$(printf '\t'); printf '%s\n' "$*") > "$root/history/.$name.$$" && mv "$root/history/.$name.$$" "$root/history/$name"
 }
+# Whether the job of folder $1 has its line in history/. A line from before it held the folder gets it now, while the
+# job's folder is still there to say.
+# It is asked for every job's folder on every look, so it starts no program for a line that is as it should be.
+TAB=$(printf '\t')
+recorded() {
+    f=$root/history/${1##*/}
+    [ -f "$f" ] || return 1
+    line= tabs=0
+    IFS= read -r line < "$f"
+    while [ "$line" != "${line#*"$TAB"}" ]; do
+        line=${line#*"$TAB"} tabs=$((tabs + 1))
+    done
+    [ "$tabs" != 11 ] ||
+        keep "${1##*/}" "$(cat "$f")" "$([ -L "$1" ] || { FOLDER='' && . "$1/meta" && printf %s "$FOLDER"; })"
+}
 remember() { # job folder
     case $root in */.open-runner-worker) return 0 ;; esac
     # "meta" is run as shell here, outside any container. So only a job's own folder counts: what a job can write,
@@ -105,7 +120,7 @@ remember() { # job folder
     [ "$(cd -P -- "$1/.." 2>/dev/null && pwd -P)" = "$(cd -P -- "$root/jobs" 2>/dev/null && pwd -P)" ] &&
         [ ! -L "$1" ] && [ -f "$1/meta" ] && [ -f "$1/started" ] || return 0
     (
-        ID= PROJECT= COMMIT= CPU= SOURCE= REPOSITORY= TITLE=
+        ID= PROJECT= COMMIT= CPU= SOURCE= REPOSITORY= TITLE= FOLDER=
         . "$1/meta"
         # A job on a repository of the box is that repository's. A password in its address stays out.
         [ -z "$COMMIT" ] || REPOSITORY=$(url_of "$PROJECT" | sed 's#//[^/@]*@#//#')
@@ -114,7 +129,7 @@ remember() { # job folder
         end=$(cat "$1/ended" 2>/dev/null || stat -c %Y "$1/log" 2>/dev/null)
         state=lost
         [ ! -f "$1/exit" ] || state=$(cat "$1/state")
-        keep "$ID" "$ID" open-runner "$REPOSITORY" "$PROJECT" "$state" "$(cat "$1/started")" "$end" "$CPU" "$usec" "$peak" "$SOURCE" "$TITLE"
+        keep "$ID" "$ID" open-runner "$REPOSITORY" "$PROJECT" "$state" "$(cat "$1/started")" "$end" "$CPU" "$usec" "$peak" "$SOURCE" "$TITLE" "$FOLDER"
         if [ -s "$1/phases" ] || [ -s "$1/worker-phases" ]; then
             mkdir -p "$root/history-phases"
             phase_records "$1" "$ID" > "$root/history-phases/.$ID.$$" && mv "$root/history-phases/.$ID.$$" "$root/history-phases/$ID"

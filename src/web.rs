@@ -182,6 +182,7 @@ impl App {
                 &json!({
                     "jobs": self.history()?,
                     "prices": Prices::load(&self.prices)?,
+                    "projects": projects::load(&self.projects())?,
                     "default": prices::DEFAULT,
                     "github": prices::GITHUB_LINUX,
                     "pricing_model_version": prices::VERSION,
@@ -190,6 +191,12 @@ impl App {
             (Method::Post, ["api", "prices"]) => {
                 body::<Prices>(r)?.save(&self.prices)?;
                 Ok(message(200, "the price is set"))
+            }
+            (Method::Post, ["api", "projects"]) => {
+                // The ones the page changed, and what they are to be.
+                let (was, next) = body::<(Vec<projects::Project>, Vec<projects::Project>)>(r)?;
+                projects::replace(&self.projects(), &was, &next)?;
+                Ok(message(200, "the projects are saved"))
             }
             (Method::Get, ["api", "tasks", machine]) => {
                 ensure!(jobs::project_name(machine) == *machine, "'{machine}' is not a machine");
@@ -291,6 +298,11 @@ impl App {
             }
             _ => Ok(message(404, "there is nothing here")),
         }
+    }
+
+    /// Next to the prices.
+    fn projects(&self) -> PathBuf {
+        self.prices.with_file_name("projects.toml")
     }
 
     fn history(&self) -> Result<Vec<history::Record>> {
