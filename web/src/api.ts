@@ -170,6 +170,8 @@ export interface ActionsReport {
 export interface Costs {
   projects: Project[];
   jobs: CostJob[];
+  /** Why the history could not be brought up to date the last time, when it could not. */
+  collect_error?: string | null;
   prices: Prices;
   /** The price until another is saved. */
   default: Prices;

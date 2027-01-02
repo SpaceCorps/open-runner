@@ -38,6 +38,11 @@ pub fn read(host: &Host) -> Result<Vec<Record>> {
     Ok(parse(&host.ctl(&["history"])?))
 }
 
+/// The history as it was last collected. Collects nothing, so it does not keep a page waiting.
+pub fn saved(host: &Host) -> Result<Vec<Record>> {
+    Ok(parse(&host.ctl(&["history-saved"])?))
+}
+
 fn parse(text: &str) -> Vec<Record> {
     let mut phases = crate::phases::parse(text);
     let mut records: Vec<Record> = text.lines().filter_map(record).collect();

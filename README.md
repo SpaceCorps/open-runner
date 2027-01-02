@@ -393,6 +393,8 @@ full cost of ownership. Started minutes round up; fractional CPU seconds are pri
 The dashboard recalculates historic estimates at the current configured rate. Already delivered OBOP counters retain
 their original rate; new cost samples include `pricing_model=2`. This is a theoretical estimate, not actual invoicing.
 The history is kept in `~/.open-runner/history` on the box, one small file per job, and stays when jobs are deleted.
+The web page collects it every minute and shows what was last saved, so a job that just ended can take a little while
+to appear.
 
 #### Projects
 

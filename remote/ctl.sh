@@ -152,26 +152,46 @@ collect_history() {
     since=@0
     [ ! -f "$root/history/.collected" ] || since=@$(($(stat -c %Y "$root/history/.collected") - 86400))
     now=$(date +%s)
+    # One program makes all the lines, and a line that is already saved starts none: almost all are, every time.
     runners "$since" usage | awk -F '\t' '
         $1 == "job" && $4 != "" { key[++n] = $2 FS $3; line[$2 FS $3] = $0 }
         $1 == "used" { used[$2 FS $3] = $4 FS $5 }
-        END { for (i = 1; i <= n; i++) { k = key[i]; print line[k] FS (k in used ? used[k] : FS) } }' |
-        while IFS= read -r row; do
-            printf '%s\n' "$row" | awk -F '\t' '{
+        END {
+            for (i = 1; i <= n; i++) {
+                k = key[i]
+                $0 = line[k] FS (k in used ? used[k] : FS)
                 id = "gh-" $2 "-" $3; gsub(/[^A-Za-z0-9._-]/, "_", id)
                 title = $9 == "" ? $10 : $9 " / " $10
                 state = $5 == "Succeeded" ? "done" : $5 == "Canceled" ? "cancelled" : tolower($5)
-                OFS = FS
                 print id, "github", $6, "", state, $3, $4, "", $11, $12, $2, title
-            }' > "$root/history/.row"
-            IFS=$(printf '\t') read -r id _ < "$root/history/.row"
-            # A measured line is never replaced by an estimate: the log may no longer have what the hook said.
-            old=$root/history/$id
-            if [ -f "$old" ] && [ -n "$(cut -f9 "$old")" ] && [ -z "$(cut -f9 "$root/history/.row")" ]; then continue; fi
-            mv "$root/history/.row" "$old"
+            }
+        }' OFS='\t' |
+        while IFS= read -r row; do
+            old=$root/history/${row%%"$TAB"*}
+            if [ -f "$old" ]; then
+                have=
+                IFS= read -r have < "$old"
+                [ "$have" != "$row" ] || continue
+                # A measured line is never replaced by an estimate: the log may no longer have what the hook said.
+                [ -z "$(cpu_time "$have")" ] || [ -n "$(cpu_time "$row")" ] || continue
+            fi
+            printf '%s\n' "$row" > "$root/history/.row" && mv "$root/history/.row" "$old"
         done
     rm -f "$root/history/.row"
     touch -d "@$now" "$root/history/.collected"
+    saved_history
+}
+
+# The CPU time of a line of the history, its 9th field: empty for an estimate. Without starting a program.
+cpu_time() {
+    rest=$1
+    for _ in 1 2 3 4 5 6 7 8; do rest=${rest#*"$TAB"}; done
+    printf %s "${rest%%"$TAB"*}"
+}
+
+# The history as it was last brought up to date, at once.
+saved_history() {
+    [ -d "$root/history" ] || return 0
     find "$root/history" -maxdepth 1 -type f ! -name '.*' -exec cat {} + | tr '\r' ' '
     [ ! -d "$root/history-phases" ] || find "$root/history-phases" -maxdepth 1 -type f ! -name '.*' -exec cat {} +
 }
@@ -275,6 +295,7 @@ case $cmd in
         fi ;;
     runners) runners -7days ;;
     history) collect_history ;;
+    history-saved) saved_history ;;
     tasks) tasks "$@" ;;
     task-end) end_tasks "$@" ;;
     status)
