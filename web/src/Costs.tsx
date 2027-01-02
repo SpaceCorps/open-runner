@@ -59,7 +59,7 @@ export function Costs() {
   useEffect(() => {
     let timer = 0;
     let over = false;
-    // Each look reads the box's log, so they are far apart.
+    // Each look reads the whole saved history from the box, so they are far apart.
     const look = async () => {
       try {
         const next = await api.costs();
@@ -159,6 +159,11 @@ export function Costs() {
   return (
     <div className="flex flex-col gap-6 p-4 md:p-6">
       {failed}
+      {report.collect_error ? (
+        <Callout variant="warning" title="The history is not being brought up to date">
+          {report.collect_error}
+        </Callout>
+      ) : null}
       <div
         className={cn(typeScale.caption, "flex flex-wrap items-center gap-2 text-muted-foreground")}
       >

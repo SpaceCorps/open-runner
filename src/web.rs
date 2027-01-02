@@ -55,10 +55,19 @@ struct App {
     actions: Watcher,
     visible: Visible,
     prices: PathBuf,
-    /// Only one collects the history at a time.
-    collecting: Mutex<()>,
     /// The repositories the history named when it was last collected. None until it has been.
     seen: Mutex<Option<Vec<String>>>,
+    /// Why the last collection of the history failed, until one works.
+    stale: Mutex<Option<String>>,
+}
+/// The repositories the history names, each once. Without an owner it is only a project's name on the box.
+fn repositories_of(records: &[history::Record]) -> Vec<String> {
+    let named: BTreeSet<&String> = records
+        .iter()
+        .filter(|r| !r.owner.is_empty())
+        .map(|r| &r.repository)
+        .collect();
+    named.into_iter().cloned().collect()
 }
 
 pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
@@ -75,21 +84,27 @@ pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
         actions: Watcher::open_runs(),
         visible: Visible::default(),
         prices: settings.join("prices.toml"),
-        collecting: Mutex::default(),
         seen: Mutex::default(),
+        stale: Mutex::default(),
     };
     println!("Open Runner for {}: http://{listen}/", app.host.name());
     std::thread::scope(|s| {
         s.spawn(|| {
             loop {
-                match app.history() {
+                // Only this thread collects. The pages show what it has saved, without waiting for it.
+                match history::read(&app.host) {
                     Ok(records) => {
+                        *app.seen.lock().expect(LOCK) = Some(repositories_of(&records));
+                        *app.stale.lock().expect(LOCK) = None;
                         let sent = Prices::load(&app.prices).and_then(|p| crate::metrics::send(&records, p));
                         if let Err(e) = sent {
                             eprintln!("can't send the metrics: {e:#}");
                         }
                     }
-                    Err(e) => eprintln!("can't bring the history up to date: {e:#}"),
+                    Err(e) => {
+                        eprintln!("can't bring the history up to date: {e:#}");
+                        *app.stale.lock().expect(LOCK) = Some(format!("{e:#}"));
+                    }
                 }
                 std::thread::sleep(COLLECT);
             }
@@ -186,7 +201,8 @@ impl App {
             (Method::Get, ["api", "costs"]) => Ok(json(
                 200,
                 &json!({
-                    "jobs": self.history()?,
+                    "jobs": history::saved(&self.host)?,
+                    "collect_error": *self.stale.lock().expect(LOCK),
                     "prices": Prices::load(&self.prices)?,
                     "projects": projects::load(&self.projects())?,
                     "default": prices::DEFAULT,
@@ -359,10 +375,14 @@ impl App {
         if let Some(e) = github.error {
             errors.push(format!("GitHub: {e}"));
         }
-        // Never collected here: on a busy box that takes minutes. The thread above does it every minute.
-        let seen = self.seen.lock().expect(LOCK).clone().unwrap_or_else(|| {
-            errors.push("The job history has not been read yet. Reload in a while for what only it knows.".into());
-            Vec::new()
+        // What was last collected needs no connection to the box. The saved history stands in until there is that.
+        let seen = self.seen.lock().expect(LOCK).clone();
+        let seen = seen.unwrap_or_else(|| match history::saved(&self.host) {
+            Ok(records) => repositories_of(&records),
+            Err(e) => {
+                errors.push(format!("Job history: {e:#}"));
+                Vec::new()
+            }
         });
         let settings = Config::user().unwrap_or_else(|e| {
             errors.push(format!("Settings: {e:#}"));
@@ -387,19 +407,6 @@ impl App {
     /// Next to the prices.
     fn projects(&self) -> PathBuf {
         self.prices.with_file_name("projects.toml")
-    }
-
-    fn history(&self) -> Result<Vec<history::Record>> {
-        let _one = self.collecting.lock().expect(LOCK);
-        let records = history::read(&self.host)?;
-        // Without an owner the repository is only a project's name on the box.
-        let named: BTreeSet<&String> = records
-            .iter()
-            .filter(|r| !r.owner.is_empty())
-            .map(|r| &r.repository)
-            .collect();
-        *self.seen.lock().expect(LOCK) = Some(named.into_iter().cloned().collect());
-        Ok(records)
     }
 
     /// After five wrong passwords in a row, one more may be tried every 10 seconds.
