@@ -5,6 +5,7 @@ mod actions;
 mod cache;
 mod config;
 mod history;
+mod isolated;
 mod jobs;
 mod login;
 mod metrics;
@@ -48,6 +49,14 @@ enum Command {
     Worker {
         #[command(subcommand)]
         command: WorkerCommand,
+    },
+    /// Show or change a project's queue rank on this coordinator, including jobs already waiting
+    ProjectPriority {
+        /// Exact project key from "list --json"
+        project: String,
+        /// Omit to inspect. Set normal to remove an override
+        #[arg(value_enum)]
+        priority: Option<Priority>,
     },
     /// List the jobs on the box
     List {
@@ -104,6 +113,14 @@ enum Command {
     Budget { memory: Option<String> },
     /// Check that the box is ready
     Check,
+    /// Operate a dedicated controller for disposable Studio workers
+    IsolatedPool {
+        /// Protected TOML with allowed worker identities, slot limits and credentials
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, default_value = "127.0.0.1:7886")]
+        listen: SocketAddr,
+    },
     /// Serve the web page
     Web {
         /// Address to listen on. Whoever can reach it and sign in can run commands on the box
@@ -269,6 +286,10 @@ fn main() -> ExitCode {
 
 fn real_main() -> Result<u8> {
     let cli = Cli::parse();
+    if let Command::IsolatedPool { config, listen } = &cli.command {
+        isolated::serve(config, *listen)?;
+        return Ok(0);
+    }
     if let Command::SetLogin { username } = &cli.command {
         let path = login::Login::new(username, &login::ask_password()?)?.save()?;
         println!(
@@ -314,6 +335,16 @@ fn real_main() -> Result<u8> {
     match cli.command {
         Command::Run(args) => return run(&host, config, *args),
         Command::Worker { command } => workers(&host, command)?,
+        Command::ProjectPriority { project, priority } => {
+            repos::check_name(&project)?;
+            let setting = match priority {
+                None => "show",
+                Some(Priority::Low) => "low",
+                Some(Priority::Normal) => "normal",
+                Some(Priority::High) => "high",
+            };
+            host.ctl_inherit(&["project-priority", &project, setting])?;
+        }
         Command::List { json } => list(&host, json)?,
         Command::Status { json } => status(&host, json)?,
         Command::Logs { id, follow } => {
@@ -378,7 +409,7 @@ fn real_main() -> Result<u8> {
             println!("The box is ready.");
         }
         Command::Web { listen } => web::serve(host, listen)?,
-        Command::SetLogin { .. } | Command::Actions { .. } | Command::Metrics { .. } => {
+        Command::IsolatedPool { .. } | Command::SetLogin { .. } | Command::Actions { .. } | Command::Metrics { .. } => {
             unreachable!("handled before the box is needed")
         }
     }

@@ -260,6 +260,7 @@ pub fn submit(host: &Host, spec: &Spec, source: &Source, project: &str, origin: 
             &spec.os,
             &spec.arch,
             &spec.worker,
+            project,
         ])?;
         refused(host, max, &answer)?;
         meta.push_str(&format!("MAX_QUEUED={max}\n"));
