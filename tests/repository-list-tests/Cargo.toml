@@ -1,0 +1,8 @@
+[package]
+name = "repository-list-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+repository-list = { path = "../../crates/repository-list" }

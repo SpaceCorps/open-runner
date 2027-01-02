@@ -400,7 +400,17 @@ Under "Projects" the costs are sorted by projects of your own. A project names o
 and folders (the start of a path as jobs report it, with either slash; a Windows path in any case). A job is in at most
 one project (none can be called Total, Other or No project), and the most specific rule wins: a folder (the longest first), then the repository, then the organization.
 Click a row for a side panel that breaks it down by project, repository and folder down to the jobs, and add any of them
-to a project there. Projects are kept in `projects.toml` next to the prices. A job's folder is kept in the history from
+to a project there. The graph and the table are grouped by organization or by project, with the buttons at either. In the graph, clicking a
+name in the legend shows that line alone, in every period; clicking it again, or "Show all", shows all. The five most
+expensive have lines of their own, and the rest are drawn as "Other" until one of them is picked.
+
+The page's "Projects" manages them in one place. Its tab "Projects" creates, renames and deletes projects, adds and
+removes whole organizations, and shows what each takes in. Its tab "Repositories" lists every known repository: those in
+the job history, under `actions` in your settings, in a project's rules, and those that the
+[GitHub token](#github-actions) can see (read at most every ten minutes; give the token access to the repositories
+you want listed). Each is either left to its organization's project or given a project of its own.
+
+Projects are kept in `projects.toml` next to the prices. A job's folder is kept in the history from
 now on, and for older jobs only while their own folder is still on the box.
 
 For the jobs of GitHub runners on the box, add to the script that the runner's `.env` names as

@@ -21,7 +21,7 @@ import {
   type Unit,
 } from "./pricing.ts";
 import { Assign, AssignDialog, NameDialog, type Target } from "./ProjectDialogs.tsx";
-import { grouped, leading, projectOf, ruled, type Crumb, type Project } from "./projects.ts";
+import { every, grouped, leading, projectOf, ruled, type Crumb, type Project } from "./projects.ts";
 
 const UNITS: Unit[] = ["day", "week", "month"];
 const day = (d: Date) => d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -114,6 +114,24 @@ export function Costs() {
   const keyOf = (job: CostJob) => (byProject ? projectOf(job, projects) : job.owner);
   const label = (key: string) => key || (byProject ? NO_PROJECT : NO_REPOSITORY);
 
+  const leaders = leading(jobs, keyOf, prices);
+  const keys = every(jobs, keyOf, prices, byProject ? projects.map((p) => p.name) : []);
+  /** Shown at the graph and again at the table, which are a calendar apart. */
+  const grouping = (
+    <div className="flex gap-1" role="group" aria-label="Group by">
+      {(["organizations", "projects"] as const).map((v) => (
+        <Button
+          key={v}
+          size="sm"
+          variant={v === view ? "default" : "outline"}
+          aria-pressed={v === view}
+          onClick={() => setView(v)}
+        >
+          {v === "projects" ? "Projects" : "Organizations"}
+        </Button>
+      ))}
+    </div>
+  );
   const groups = grouped(shown, keyOf, prices, github);
   // Every project has a row, also one without jobs in this period, so that it can be opened.
   const idle = byProject
@@ -201,11 +219,14 @@ export function Costs() {
       </div>
 
       <CostGraph
+        scope={view}
+        controls={grouping}
         jobs={jobs}
         unit={unit}
         day={date}
         prices={prices}
-        keys={leading(jobs, keyOf, prices)}
+        keys={leaders}
+        rest={keys.filter((k) => !leaders.includes(k))}
         keyOf={keyOf}
         label={label}
       />
@@ -283,19 +304,7 @@ export function Costs() {
                 New project
               </Button>
             ) : null}
-            <div className="flex gap-1" role="group" aria-label="Sort by">
-              {(["organizations", "projects"] as const).map((v) => (
-                <Button
-                  key={v}
-                  size="sm"
-                  variant={v === view ? "default" : "outline"}
-                  aria-pressed={v === view}
-                  onClick={() => setView(v)}
-                >
-                  {v === "projects" ? "Projects" : "Organizations"}
-                </Button>
-              ))}
-            </div>
+            {grouping}
           </div>
         </div>
         {rows.length === 0 ? (

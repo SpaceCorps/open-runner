@@ -10,14 +10,18 @@ description = "Run builds, tests and other jobs on your own machine, with limits
 [workspace]
 members = [
     "crates/box-names",
+    "crates/known-repositories",
     "crates/obop-metrics",
     "crates/package-cache",
     "crates/projects",
+    "crates/repository-list",
     "crates/task-end",
     "tests/box-names-tests",
+    "tests/known-repositories-tests",
     "tests/obop-metrics-tests",
     "tests/package-cache-tests",
     "tests/projects-tests",
+    "tests/repository-list-tests",
     "tests/task-end-tests",
 ]
 
@@ -33,6 +37,8 @@ getrandom = "0.3"
 ignore = "0.4"
 include_dir = "0.7"
 jiff = { version = "0.2", default-features = false, features = ["std"] }
+known-repositories = { path = "crates/known-repositories" }
+repository-list = { path = "crates/repository-list" }
 rpassword = "7"
 obop-metrics = { path = "crates/obop-metrics" }
 package-cache = { path = "crates/package-cache" }

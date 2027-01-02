@@ -1,0 +1,7 @@
+[package]
+name = "known-repositories"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "One list of the repositories that Open Runner knows of, from several places, each once."

@@ -305,7 +305,7 @@ fn check_repo(repo: &str) -> Result<()> {
     Ok(())
 }
 
-fn token() -> Result<String> {
+pub(crate) fn token() -> Result<String> {
     let token = match std::env::var("OPEN_RUNNER_GITHUB_TOKEN") {
         Ok(t) => t,
         Err(_) => {
@@ -333,7 +333,7 @@ fn token() -> Result<String> {
     Ok(token)
 }
 
-fn get<T: DeserializeOwned>(path: &str, token: &str) -> Result<T> {
+pub(crate) fn get<T: DeserializeOwned>(path: &str, token: &str) -> Result<T> {
     let mut curl = Command::new("curl")
         // -q first: no settings file of the person's own, which might print the headers.
         .args(["-q", "--silent", "--show-error", "--max-time", "20"])
@@ -363,7 +363,7 @@ fn get<T: DeserializeOwned>(path: &str, token: &str) -> Result<T> {
         "200" => serde_json::from_str(body).context("GitHub's answer is not as expected"),
         "401" => bail!("GitHub does not accept the token"),
         "403" | "429" if body.contains("rate limit") => bail!("GitHub refused: too many calls were made (rate limit)"),
-        "403" | "429" => bail!("GitHub refused: the token may not read Actions here, or too many calls were made"),
+        "403" | "429" => bail!("GitHub refused: the token may not read this, or too many calls were made"),
         "404" => bail!("not found, or the token may not see it"),
         other => bail!("GitHub answered with error {other}"),
     }

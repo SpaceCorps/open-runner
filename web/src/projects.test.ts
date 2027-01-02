@@ -4,6 +4,7 @@ import type { CostJob } from "./pricing.ts";
 import {
   along,
   assign,
+  every,
   folderKey,
   grouped,
   leading,
@@ -103,4 +104,9 @@ describe("projects", () => {
     expect(grouped(jobs, (j) => j.owner, price, price)[0]).toMatchObject({ key: "o6", jobs: 1 });
     expect(leading(jobs, (j) => j.owner, price)).toEqual(["o6", "o5", "o4", "o3", "o2"]);
   });
+});
+
+test("every key can be picked, also a project without a job", () => {
+  const prices = { per_minute: 0.006, vcpus: 2 };
+  expect(every([], () => "", prices, ["Mobile", "Docs"])).toEqual(["Docs", "Mobile"]);
 });

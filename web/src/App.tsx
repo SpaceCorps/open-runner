@@ -5,6 +5,7 @@ import {
   Activity,
   CircleDollarSign,
   FolderGit2,
+  FolderKanban,
   ListVideo,
   LogOut,
   Moon,
@@ -21,6 +22,7 @@ import { Jobs } from "./Jobs.tsx";
 import { Login } from "./Login.tsx";
 import { NewJob } from "./NewJob.tsx";
 import { Loading, text } from "./parts.tsx";
+import { Projects } from "./Projects.tsx";
 import { Repos } from "./Repos.tsx";
 import { TaskManager } from "./Tasks.tsx";
 import { useCleaning } from "./useCleaning.ts";
@@ -111,13 +113,16 @@ export function App() {
 
   const id = /^#\/jobs\/([\w-]+)$/.exec(hash)?.[1];
   const machine = /^#\/tasks(?:\/([a-z0-9-]+))?$/.exec(hash);
+  const projectsTab = /^#\/projects(\/repositories)?$/.exec(hash);
   const page = machine
     ? "tasks"
-    : hash === "#/repos"
-      ? "repos"
-      : hash === "#/costs"
-        ? "costs"
-        : "jobs";
+    : projectsTab
+      ? "projects"
+      : hash === "#/repos"
+        ? "repos"
+        : hash === "#/costs"
+          ? "costs"
+          : "jobs";
   const rows = overview && allJobs(overview, github?.jobs);
   const active = rows?.filter((j) => isActive(j.state)).length;
   const signOut = async () => {
@@ -149,6 +154,13 @@ export function App() {
                 icon: <FolderGit2 />,
                 href: "#/repos",
                 active: page === "repos",
+              },
+              {
+                id: "projects",
+                label: "Projects",
+                icon: <FolderKanban />,
+                href: "#/projects",
+                active: page === "projects",
               },
               {
                 id: "costs",
@@ -196,7 +208,9 @@ export function App() {
               ? "Task Manager"
               : page === "costs"
                 ? "Costs"
-                : (overview?.host ?? "Jobs")
+                : page === "projects"
+                  ? "Projects"
+                  : (overview?.host ?? "Jobs")
         }
         headerActions={
           <Button size="sm" onClick={() => setStarting("")}>
@@ -214,6 +228,8 @@ export function App() {
       >
         {page === "costs" ? (
           <Costs />
+        ) : projectsTab ? (
+          <Projects tab={projectsTab[1] ? "repositories" : "projects"} />
         ) : !overview || !rows ? (
           <Loading what="Asking the box…" />
         ) : machine ? (

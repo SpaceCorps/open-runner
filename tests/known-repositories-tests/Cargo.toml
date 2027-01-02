@@ -1,0 +1,8 @@
+[package]
+name = "known-repositories-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+known-repositories = { path = "../../crates/known-repositories" }
