@@ -141,9 +141,12 @@ export function calendar(date: Date): { monday: Date; days: Date[] }[] {
   return weeks;
 }
 
+/** A number as it is written, with a comma between the thousands. */
+export const grouping = (digits: string) => digits.replace(/(?<!\.\d*)\B(?=(\d{3})+(?!\d))/g, ",");
+
 /** "$0", "$0.0042", "$1.23" */
 export function usd(dollars: number): string {
   if (dollars === 0) return "$0";
   if (dollars < 0.0001) return "<$0.0001";
-  return `$${dollars.toFixed(dollars < 0.1 ? 4 : 2)}`;
+  return `$${grouping(dollars.toFixed(dollars < 0.1 ? 4 : 2))}`;
 }

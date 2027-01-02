@@ -1,0 +1,7 @@
+[package]
+name = "repository-list"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "A list of repositories that is read page by page and kept for a while."

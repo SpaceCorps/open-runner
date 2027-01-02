@@ -1,4 +1,5 @@
 /** The scale of the cost graph, and which of its lines are shown. */
+import { grouping } from "./pricing.ts";
 
 /** Round values from 0 to at least `highest`: steps of 1, 2, 2.5 or 5 times a power of ten, about four of them. */
 export function ticks(highest: number, steps = 4): number[] {
@@ -15,13 +16,12 @@ export function ticks(highest: number, steps = 4): number[] {
 export function dollars(values: number[]): string[] {
   const step = values[1] ?? 0;
   let decimals = 0;
-  while (
-    decimals < 10 &&
-    Math.abs(step * 10 ** decimals - Math.round(step * 10 ** decimals)) > 1e-6
-  )
-    decimals++;
+  // A tiny step is close to a whole number too, to zero, which is not the one meant.
+  const short = (scaled: number) =>
+    Math.abs(scaled - Math.round(scaled)) > 1e-6 || (step > 0 && Math.round(scaled) === 0);
+  while (decimals < 15 && short(step * 10 ** decimals)) decimals++;
   if (decimals === 1) decimals = 2;
-  return values.map((v) => (v === 0 ? "$0" : `$${v.toFixed(decimals)}`));
+  return values.map((v) => (v === 0 ? "$0" : `$${grouping(v.toFixed(decimals))}`));
 }
 
 /**

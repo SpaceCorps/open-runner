@@ -32,6 +32,9 @@ const WHAT: Record<Kind, string> = {
 /** A name that is already taken would put the rule into that project, which is not what "New project" says. */
 function fresh(projects: Project[], name: string): string {
   if (!name) throw new Error("The project needs a name.");
+  // The names of lines and rows that are not a project.
+  if (["total", "other", "no project"].includes(name.toLowerCase()))
+    throw new Error(`A project can't be called "${name}".`);
   if (projects.some((p) => p.name.toLowerCase() === name.toLowerCase()))
     throw new Error(`There is already a project "${name}".`);
   return name;

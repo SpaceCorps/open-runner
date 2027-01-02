@@ -351,7 +351,6 @@ impl App {
     /// Every repository that is known of, and the projects to sort them into. A place that can't be read is named
     /// among the errors, and the others still count.
     fn repositories(&self) -> Result<ResponseBox> {
-        let projects = projects::load(&self.projects())?;
         let mut errors = Vec::new();
         let github = self.visible.list();
         if let Some(e) = github.error {
@@ -365,6 +364,8 @@ impl App {
             errors.push(format!("Settings: {e:#}"));
             Config::default()
         });
+        // Read last: the above takes a while, in which they may be changed.
+        let projects = projects::load(&self.projects())?;
         // GitHub comes first, as its spelling of a name is the right one.
         let names = known_repositories::merge(
             (github.names.iter())

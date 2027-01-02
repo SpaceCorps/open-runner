@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -31,6 +31,25 @@ let last: Repositories | undefined;
 /** The most rows of repositories that are added at once: each has a choice of its own. */
 const PAGE = 100;
 
+/** The saves, counted as they start and as they end, and the reads: to tell a read that is out of date. */
+let saves = 0;
+let reads = 0;
+let newest = 0;
+
+/** A choice is shut while its change is saved, which loses the keyboard's place. This gives it back afterwards. */
+function useRefocus(saving: boolean) {
+  const held = useRef("");
+  useEffect(() => {
+    if (saving || !held.current) return;
+    if (document.activeElement === document.body)
+      document.querySelector<HTMLElement>(`[aria-label="${CSS.escape(held.current)}"]`)?.focus();
+    held.current = "";
+  }, [saving]);
+  return (label: string) => {
+    held.current = label;
+  };
+}
+
 export function Projects({ tab }: { tab: "projects" | "repositories" }) {
   const [report, setReport] = useState(last);
   const [trouble, setTrouble] = useState("");
@@ -39,8 +58,14 @@ export function Projects({ tab }: { tab: "projects" | "repositories" }) {
   const [saving, setSaving] = useState(false);
 
   const read = useCallback(async () => {
+    const at = saves;
+    const mine = ++reads;
     try {
-      last = await api.repositories();
+      const next = await api.repositories();
+      if (mine < newest) return;
+      newest = mine;
+      // After a save in the meantime, the projects of this answer may be the old ones.
+      last = at === saves || !last ? next : { ...next, projects: last.projects };
       setReport(last);
       setTrouble("");
     } catch (e) {
@@ -54,7 +79,10 @@ export function Projects({ tab }: { tab: "projects" | "repositories" }) {
       <div className="p-4 md:p-6">
         {trouble ? (
           <Callout variant="error" title="Can't read the repositories">
-            {trouble}
+            <p>{trouble}</p>
+            <Button size="sm" variant="outline" className="mt-2" onClick={() => void read()}>
+              Try again
+            </Button>
           </Callout>
         ) : (
           <Loading what="Asking GitHub and the box…" />
@@ -67,11 +95,14 @@ export function Projects({ tab }: { tab: "projects" | "repositories" }) {
   const save: Save = async (next) => {
     setSaving(true);
     setRefused("");
+    saves++;
     try {
       await api.setProjects(projects, next);
-      last = { ...report, projects: next };
+      saves++;
+      last = { ...(last ?? report), projects: next };
       setReport(last);
     } catch (e) {
+      saves++;
       await read();
       throw e;
     } finally {
@@ -89,9 +120,12 @@ export function Projects({ tab }: { tab: "projects" | "repositories" }) {
         </Callout>
       ) : null}
       {refused ? (
-        <Callout variant="error" title="Not saved" onDismiss={() => setRefused("")}>
-          {refused}
-        </Callout>
+        // Stays in sight, as the change may have been made far down the list.
+        <div className="sticky top-2 z-20 rounded-lg bg-background shadow-md">
+          <Callout variant="error" title="Not saved" onDismiss={() => setRefused("")}>
+            {refused}
+          </Callout>
+        </div>
       ) : null}
       {report.errors.length ? (
         <Callout variant="warning" title="The list of repositories may not be whole">
@@ -152,6 +186,7 @@ function ProjectList({
   /** The project being renamed, or "" for a new one. */
   const [naming, setNaming] = useState<string>();
   const [removing, setRemoving] = useState<string>();
+  const keep = useRefocus(saving);
   const known = owners(repositories, projects);
   const muted = cn(typeScale.caption, "text-muted-foreground");
 
@@ -203,7 +238,11 @@ function ProjectList({
                 <Select
                   value=""
                   disabled={saving || !others.length}
-                  onValueChange={(o) => o && change(assign(projects, "organizations", o, p.name))}
+                  onValueChange={(o) => {
+                    if (!o) return;
+                    keep(`Add an organization to ${p.name}`);
+                    change(assign(projects, "organizations", o, p.name));
+                  }}
                 >
                   <SelectTrigger aria-label={`Add an organization to ${p.name}`}>
                     <SelectValue placeholder="Add an organization…" />
@@ -224,7 +263,7 @@ function ProjectList({
 
             <h3 className={typeScale.section}>Repositories ({count})</h3>
             {byOrganization.length ? (
-              <details>
+              <details open={byOrganization.length <= 12}>
                 <summary className={cn(muted, "cursor-pointer")}>
                   {byOrganization.length} from its organizations
                 </summary>
@@ -305,6 +344,7 @@ function RepositoryList({
   const [words, setWords] = useState("");
   const [owner, setOwner] = useState("all");
   const [most, setMost] = useState(PAGE);
+  const keep = useRefocus(saving);
   const found = search(repositories, words, owner === "all" ? "" : owner);
   const muted = cn(typeScale.caption, "text-muted-foreground");
   const explicitly = repositories.filter((r) => membership(projects, r).explicit).length;
@@ -344,6 +384,12 @@ function RepositoryList({
         , {explicitly} set explicitly. A folder rule of a project still goes first for the jobs sent
         from that folder.
       </p>
+      {projects.some((p) => p.organizations.length) ? (
+        <p className={muted}>
+          A repository of an organization that is in a project can be given another project, but
+          can't be left without one.
+        </p>
+      ) : null}
       {found.length === 0 ? (
         <Card className="p-8 text-center text-muted-foreground">
           {repositories.length ? "No repository matches." : "No repositories are known yet."}
@@ -374,6 +420,7 @@ function RepositoryList({
                         // Radix says "" when the items change under it.
                         if (!v) return;
                         const name = v === "inherit" ? "" : projects[Number(v)]!.name;
+                        keep(`Project of ${r}`);
                         change(assign(projects, "repositories", r, name));
                       }}
                     >
@@ -385,7 +432,7 @@ function RepositoryList({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="inherit">
-                          {inherited ? `From organization: ${inherited}` : "No project"}
+                          {inherited ? `${inherited} (from ${ownerOf(r)})` : "No project"}
                         </SelectItem>
                         {projects.map((p, i) => (
                           <SelectItem key={p.name} value={String(i)}>

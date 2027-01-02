@@ -129,3 +129,17 @@ export const leading = (jobs: CostJob[], key: (job: CostJob) => string, prices: 
     .filter((g) => g.cost > 0)
     .slice(0, LINES)
     .map((g) => g.key);
+
+/**
+ * Every key a line can be picked for: those of all the history, the most expensive first, then the `others`, such as
+ * projects without a job.
+ */
+export function every(
+  jobs: CostJob[],
+  key: (job: CostJob) => string,
+  prices: Prices,
+  others: string[],
+): string[] {
+  const found = grouped(jobs, key, prices, prices).map((g) => g.key);
+  return [...found, ...others.filter((o) => !found.includes(o)).sort((a, b) => a.localeCompare(b))];
+}

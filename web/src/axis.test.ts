@@ -24,7 +24,9 @@ describe("the y axis", () => {
 
   test("labels in dollars with the decimals of the step", () => {
     expect(dollars([0, 2.5, 5])).toEqual(["$0", "$2.50", "$5.00"]);
-    expect(dollars([0, 500, 1000])).toEqual(["$0", "$500", "$1000"]);
+    expect(dollars([0, 500, 1000])).toEqual(["$0", "$500", "$1,000"]);
+    expect(dollars([0, 50000, 150000])).toEqual(["$0", "$50,000", "$150,000"]);
+    expect(dollars(ticks(3e-6))).toEqual(["$0", "$0.000001", "$0.000002", "$0.000003"]);
     expect(dollars([0, 0.025, 0.05])).toEqual(["$0", "$0.025", "$0.050"]);
     expect(dollars(ticks(0.000031))[1]).toBe("$0.00001");
   });

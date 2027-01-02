@@ -400,7 +400,9 @@ Under "Projects" the costs are sorted by projects of your own. A project names o
 and folders (the start of a path as jobs report it, with either slash; a Windows path in any case). A job is in at most
 one project (none can be called Total, Other or No project), and the most specific rule wins: a folder (the longest first), then the repository, then the organization.
 Click a row for a side panel that breaks it down by project, repository and folder down to the jobs, and add any of them
-to a project there. In the graph, clicking a name in the legend shows that line alone; clicking it again shows all.
+to a project there. The graph and the table are grouped by organization or by project, with the buttons at either. In the graph, clicking a
+name in the legend shows that line alone, in every period; clicking it again, or "Show all", shows all. The five most
+expensive have lines of their own, and the rest are drawn as "Other" until one of them is picked.
 
 The page's "Projects" manages them in one place. Its tab "Projects" creates, renames and deletes projects, adds and
 removes whole organizations, and shows what each takes in. Its tab "Repositories" lists every known repository: those in

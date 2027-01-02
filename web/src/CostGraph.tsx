@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Card, cn, typeScale } from "@spacecorps/components/ui";
 
 import { alone, dollars, ticks } from "./axis.ts";
@@ -23,7 +23,8 @@ const OTHER = "var(--series-other)";
 
 /**
  * Lines through the hours of a day or week, or the days of a month, with what the jobs cost in them: one for each of the
- * `keys`, one for all others, and the total. Clicking one in the legend shows it alone.
+ * `keys`, one for all others, and the total. The legend also names each of the `rest`, which are in the line of the
+ * others. Clicking a name shows that line alone, also where it is empty, until it is clicked again.
  */
 export function CostGraph({
   jobs,
@@ -31,16 +32,23 @@ export function CostGraph({
   day,
   prices,
   keys,
+  rest,
   keyOf,
   label,
+  scope,
+  controls,
 }: {
   jobs: CostJob[];
   unit: Unit;
   day: Date;
   prices: Prices;
   keys: string[];
+  rest: string[];
   keyOf: (job: CostJob) => string;
   label: (key: string) => string;
+  /** What the keys are, as an organization and a project may have the same name. */
+  scope: string;
+  controls?: ReactNode;
 }) {
   const [over, setOver] = useState<number | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -51,31 +59,39 @@ export function CostGraph({
     name,
     color,
     bars: series(its, unit, day, prices),
+    /** Drawn with all the others, not only alone. */
+    drawn: true,
+    within: false,
+    dashed: false,
+  });
+  const of = (key: string) => jobs.filter((j) => keyOf(j) === key);
+  const other = () => ({
+    ...line(
+      `${scope}:other`,
+      "Other",
+      OTHER,
+      jobs.filter((j) => !keys.includes(keyOf(j))),
+    ),
+    dashed: true,
   });
   // The total first, so that a line that runs along it stays in sight.
   const lines = [
-    { id: "total", name: "Total", color: TOTAL, bars },
-    ...[
-      ...keys.map((key, i) =>
-        line(
-          `k:${key}`,
-          label(key),
-          COLORS[i]!,
-          jobs.filter((j) => keyOf(j) === key),
-        ),
-      ),
-      line(
-        "other",
-        "Other",
-        OTHER,
-        jobs.filter((j) => !keys.includes(keyOf(j))),
-      ),
-    ].filter((l) => l.bars.some((b) => b.cost > 0)),
+    line("total", "Total", TOTAL, jobs),
+    ...keys.map((key, i) => line(`${scope}:k:${key}`, label(key), COLORS[i]!, of(key))),
+    ...rest.map((key) => ({
+      ...line(`${scope}:k:${key}`, label(key), TOTAL, of(key)),
+      drawn: false,
+      within: true,
+    })),
+    ...(rest.length ? [other()] : []),
   ];
   const only = alone(lines, picked);
-  // A line that the new period doesn't have is forgotten, so that it does not come back alone later.
+  // A line that is gone, as of a deleted project, is forgotten.
   if (only !== picked) setPicked(only);
-  const shown = only ? lines.filter((l) => l.id === only) : lines;
+  const shown = lines.filter((l) =>
+    only ? l.id === only : l.drawn && (l.id === "total" || l.bars.some((b) => b.cost > 0)),
+  );
+  const chosen = only ? shown[0]!.name : "";
   /** What the point says: the total always, the other lines where they cost something. */
   const marked = (i: number) =>
     shown.filter((l) => l.id === "total" || l.id === only || l.bars[i]!.cost > 0);
@@ -107,8 +123,9 @@ export function CostGraph({
             ? `${name(at.from)}: ${usd(costAt(over!))}`
             : highest > 0
               ? `Highest ${usd(highest)}`
-              : "No measured cost"}
+              : `No measured cost${chosen ? ` of ${chosen}` : ""}`}
         </span>
+        {controls}
       </div>
       {/* The line, with a column over each point's time to point at. Time that has not come has no line. */}
       <div className="mt-2 flex gap-2">
@@ -155,7 +172,7 @@ export function CostGraph({
                 fill="none"
                 stroke={l.color}
                 strokeWidth="2"
-                strokeDasharray={l.id === "other" ? "4 3" : undefined}
+                strokeDasharray={l.dashed ? "4 3" : undefined}
                 strokeLinejoin="round"
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
@@ -237,7 +254,11 @@ export function CostGraph({
             <button
               type="button"
               aria-pressed={only === l.id}
-              title={only === l.id ? "Show all lines" : `Show only ${l.name}`}
+              title={
+                only === l.id
+                  ? "Show all lines"
+                  : `Show only ${l.name}${l.within ? ", which is part of Other" : ""}`
+              }
               onClick={() => setPicked(only === l.id ? null : l.id)}
               className={cn(
                 "flex cursor-pointer items-center gap-1.5 rounded-md border border-transparent px-2 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
@@ -245,11 +266,26 @@ export function CostGraph({
                 only && only !== l.id && "text-muted-foreground",
               )}
             >
-              <span className="h-0.5 w-4 shrink-0" style={{ background: l.color }} />
+              {l.within ? (
+                <span className="mx-1 size-2 shrink-0 rounded-full border border-current" />
+              ) : (
+                <span className="h-0.5 w-4 shrink-0" style={{ background: l.color }} />
+              )}
               {l.name}
             </button>
           </li>
         ))}
+        {only ? (
+          <li>
+            <button
+              type="button"
+              onClick={() => setPicked(null)}
+              className="cursor-pointer rounded-md border border-transparent px-2 py-1 underline hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Show all
+            </button>
+          </li>
+        ) : null}
       </ul>
     </Card>
   );
