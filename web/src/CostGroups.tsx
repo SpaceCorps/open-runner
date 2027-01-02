@@ -45,11 +45,16 @@ export function CostGroups({
         <TableHeader>
           <TableRow>
             <TableHead>{first}</TableHead>
-            <TableHead>Jobs</TableHead>
-            <TableHead className="max-sm:hidden">CPU time</TableHead>
-            <TableHead>Cost</TableHead>
+            <TableHead className="text-right">Jobs</TableHead>
+            <TableHead className="whitespace-nowrap text-right max-sm:hidden">CPU time</TableHead>
+            <TableHead className="text-right">Cost</TableHead>
             {hosted ? (
-              <TableHead className="max-md:hidden">On GitHub's 2-core runner</TableHead>
+              <TableHead
+                className="whitespace-nowrap text-right max-md:hidden"
+                title="The same minutes on GitHub's 2-core runner"
+              >
+                On GitHub
+              </TableHead>
             ) : null}
           </TableRow>
         </TableHeader>
@@ -86,7 +91,7 @@ export function CostGroups({
                   </div>
                 )}
               </TableCell>
-              <TableCell className="tabular-nums">
+              <TableCell className="whitespace-nowrap text-right tabular-nums">
                 {r.jobs}
                 {r.unmeasured ? (
                   <span className={cn(typeScale.caption, "block text-muted-foreground")}>
@@ -94,12 +99,12 @@ export function CostGroups({
                   </span>
                 ) : null}
               </TableCell>
-              <TableCell className="whitespace-nowrap tabular-nums max-sm:hidden">
+              <TableCell className="whitespace-nowrap text-right tabular-nums max-sm:hidden">
                 {span(r.cpuSeconds)}
               </TableCell>
-              <TableCell className="whitespace-nowrap tabular-nums">{usd(r.cost)}</TableCell>
+              <TableCell className="whitespace-nowrap text-right tabular-nums">{usd(r.cost)}</TableCell>
               {hosted ? (
-                <TableCell className="tabular-nums max-md:hidden">{usd(r.hosted)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums max-md:hidden">{usd(r.hosted)}</TableCell>
               ) : null}
             </TableRow>
           ))}
