@@ -4,7 +4,7 @@
 //! other sites can't send. Calls that change something also need a header of our own: a page on another port of the same machine counts
 //! as the same site for the cookie, but can't add that header.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::net::SocketAddr;
@@ -57,6 +57,8 @@ struct App {
     prices: PathBuf,
     /// Only one collects the history at a time.
     collecting: Mutex<()>,
+    /// The repositories the history named when it was last collected. None until it has been.
+    seen: Mutex<Option<Vec<String>>>,
 }
 
 pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
@@ -74,6 +76,7 @@ pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
         visible: Visible::default(),
         prices: settings.join("prices.toml"),
         collecting: Mutex::default(),
+        seen: Mutex::default(),
     };
     println!("Open Runner for {}: http://{listen}/", app.host.name());
     std::thread::scope(|s| {
@@ -356,8 +359,9 @@ impl App {
         if let Some(e) = github.error {
             errors.push(format!("GitHub: {e}"));
         }
-        let history = self.history().unwrap_or_else(|e| {
-            errors.push(format!("Job history: {e:#}"));
+        // Never collected here: on a busy box that takes minutes. The thread above does it every minute.
+        let seen = self.seen.lock().expect(LOCK).clone().unwrap_or_else(|| {
+            errors.push("The job history has not been read yet. Reload in a while for what only it knows.".into());
             Vec::new()
         });
         let settings = Config::user().unwrap_or_else(|e| {
@@ -369,8 +373,7 @@ impl App {
         // GitHub comes first, as its spelling of a name is the right one.
         let names = known_repositories::merge(
             (github.names.iter())
-                // Without an owner the repository is only a project's name on the box.
-                .chain(history.iter().filter(|r| !r.owner.is_empty()).map(|r| &r.repository))
+                .chain(&seen)
                 .chain(&settings.actions)
                 .chain(projects.iter().flat_map(|p| &p.repositories))
                 .map(String::as_str),
@@ -388,7 +391,15 @@ impl App {
 
     fn history(&self) -> Result<Vec<history::Record>> {
         let _one = self.collecting.lock().expect(LOCK);
-        history::read(&self.host)
+        let records = history::read(&self.host)?;
+        // Without an owner the repository is only a project's name on the box.
+        let named: BTreeSet<&String> = records
+            .iter()
+            .filter(|r| !r.owner.is_empty())
+            .map(|r| &r.repository)
+            .collect();
+        *self.seen.lock().expect(LOCK) = Some(named.into_iter().cloned().collect());
+        Ok(records)
     }
 
     /// After five wrong passwords in a row, one more may be tried every 10 seconds.
