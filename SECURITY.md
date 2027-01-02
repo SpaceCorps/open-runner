@@ -16,5 +16,10 @@ Remove tokens, private repository names and production logs. Keep security repor
   Keep credentials outside the working directory. Commands and their output may be visible in job logs.
 - Keep the dashboard on loopback. Use a strong, unique password and an SSH tunnel or an encrypted
   private network for remote access. The dashboard serves plain HTTP and allows command execution.
-- Limit optional GitHub tokens to Actions read access for the repositories you need.
+- Limit optional GitHub tokens to Actions read access for the repositories you need (and Contents read access only
+  if the analysis is to read workflow files).
   Run public pull request checks on GitHub-hosted runners.
+- The AI analysis sends log lines and the workflow file to Anthropic. Do not use it on logs that print secrets that
+  GitHub does not mask. Both are untrusted input to the model: read a suggested change before you make it.
+- The API key (`ai.json`) and parts of job logs (`ci-cache/`) are kept in the settings folder. On Windows they are
+  protected only by the permissions of your profile folder.

@@ -1,0 +1,10 @@
+[package]
+name = "ci-advisor-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+ci-advisor = { path = "../../crates/ci-advisor" }
+ci-timings = { path = "../../crates/ci-timings" }
+serde_json = "1"

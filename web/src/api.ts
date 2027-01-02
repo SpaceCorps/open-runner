@@ -189,6 +189,61 @@ export interface Repositories {
   errors: string[];
 }
 
+/** One job of a workflow with how long its runs took, from the saved history. Times are seconds. */
+export interface AnalyticsJob {
+  repository: string;
+  job: string;
+  runs: number;
+  failed: number;
+  total_s: number;
+  avg_s: number;
+  max_s: number;
+  recent: { ended: number; seconds: number; failed: boolean }[];
+}
+
+export interface Analytics {
+  days: number;
+  /** The one that took the most in all first. */
+  jobs: AnalyticsJob[];
+}
+
+export interface AiSettings {
+  configured: boolean;
+  model: string;
+  /** The last 4 characters of the saved key, or "". The key itself is never sent to the page. */
+  key_hint: string;
+  models: string[];
+}
+
+export interface Suggestion {
+  title: string;
+  why: string;
+  saves_minutes: number;
+  change: string;
+  effort: "small" | "medium" | "large";
+  risk: string;
+}
+
+export interface Hotspot {
+  kind: "test_program" | "slow_test" | "build" | "quiet_gap";
+  name: string;
+  seconds: number;
+  detail: string;
+}
+
+/** What was read from the runs of one job, and what the model said about it. */
+export interface Analysis {
+  state: "none" | "running" | "done" | "failed";
+  error: string | null;
+  at: number | null;
+  runs_read: number;
+  /** `share` is the part of the job's time, from 0 to 1. */
+  steps: { name: string; avg_s: number; max_s: number; share: number }[];
+  hotspots: Hotspot[];
+  log_note: string | null;
+  ai: null | { model: string; summary: string; suggestions: Suggestion[] };
+}
+
 /** There is no session, or it has ended. */
 export class SignedOut extends Error {}
 
@@ -214,6 +269,14 @@ export const api = {
   login: (username: string, password: string) => post("login", { username, password }),
   logout: () => post("logout"),
   costs: () => get<Costs>("costs"),
+  analytics: (days: number) => get<Analytics>(`analytics?days=${days}`),
+  ai: () => get<AiSettings>("ai"),
+  setAi: (settings: { key?: string; model: string; remove?: boolean }) =>
+    post<AiSettings>("ai", settings),
+  analysis: (repository: string, job: string) =>
+    get<Analysis>(`analysis?repository=${part(repository)}&job=${part(job)}`),
+  analyse: (repository: string, job: string, ai: boolean) =>
+    post<Analysis>("analysis", { repository, job, ai }),
   repositories: () => get<Repositories>("repositories"),
   setPrices: (prices: Prices) => post("prices", prices),
   setProjects: (was: Project[], next: Project[]) => post("projects", [was, next]),

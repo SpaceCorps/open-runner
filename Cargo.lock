@@ -12,6 +12,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-settings"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "ai-settings-tests"
+version = "0.1.0"
+dependencies = [
+ "ai-settings",
+ "tempfile",
+]
+
+[[package]]
 name = "anstream"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -59,6 +77,21 @@ dependencies = [
  "anstyle",
  "once_cell_polyfill",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "anthropic-call"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "tempfile",
+]
+
+[[package]]
+name = "anthropic-call-tests"
+version = "0.1.0"
+dependencies = [
+ "anthropic-call",
 ]
 
 [[package]]
@@ -162,6 +195,65 @@ name = "chunked_transfer"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e4de3bc4ea267985becf712dc6d9eed8b04c953b3fcfb339ebc87acd9804901"
+
+[[package]]
+name = "ci-advisor"
+version = "0.1.0"
+dependencies = [
+ "ci-timings",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ci-advisor-tests"
+version = "0.1.0"
+dependencies = [
+ "ci-advisor",
+ "ci-timings",
+ "serde_json",
+]
+
+[[package]]
+name = "ci-collect"
+version = "0.1.0"
+dependencies = [
+ "ci-advisor",
+ "ci-timings",
+ "github-fetch",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "ci-collect-tests"
+version = "0.1.0"
+dependencies = [
+ "ci-advisor",
+ "ci-collect",
+ "ci-timings",
+ "github-fetch",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "ci-timings"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ci-timings-tests"
+version = "0.1.0"
+dependencies = [
+ "ci-timings",
+ "serde_json",
+]
 
 [[package]]
 name = "clap"
@@ -359,6 +451,18 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi 7.2.0",
+]
+
+[[package]]
+name = "github-fetch"
+version = "0.1.0"
+
+[[package]]
+name = "github-fetch-tests"
+version = "0.1.0"
+dependencies = [
+ "github-fetch",
+ "tempfile",
 ]
 
 [[package]]
@@ -581,14 +685,20 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 name = "open-runner"
 version = "0.3.0"
 dependencies = [
+ "ai-settings",
+ "anthropic-call",
  "anyhow",
  "argon2",
  "blake2",
  "box-names",
+ "ci-advisor",
+ "ci-collect",
+ "ci-timings",
  "clap",
  "ctrlc",
  "form_urlencoded",
  "getrandom 0.3.4",
+ "github-fetch",
  "ignore",
  "include_dir",
  "jiff",

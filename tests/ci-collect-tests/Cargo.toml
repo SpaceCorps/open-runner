@@ -1,0 +1,13 @@
+[package]
+name = "ci-collect-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+ci-collect = { path = "../../crates/ci-collect" }
+ci-advisor = { path = "../../crates/ci-advisor" }
+github-fetch = { path = "../../crates/github-fetch" }
+serde_json = "1"
+tempfile = "3"
+ci-timings = { path = "../../crates/ci-timings" }

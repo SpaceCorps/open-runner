@@ -3,6 +3,7 @@ import { useTheme } from "@spacecorps/components/theme";
 import { AppShell, Button, Callout, IconButton } from "@spacecorps/components/ui";
 import {
   Activity,
+  ChartLine,
   CircleDollarSign,
   FolderGit2,
   FolderKanban,
@@ -10,9 +11,11 @@ import {
   LogOut,
   Moon,
   Plus,
+  Settings as SettingsIcon,
   Sun,
 } from "lucide-react";
 
+import { Analytics } from "./Analytics.tsx";
 import { Costs } from "./Costs.tsx";
 import { api, SignedOut, type ActionsReport, type Overview } from "./api.ts";
 import { isActive } from "./format.ts";
@@ -24,6 +27,7 @@ import { NewJob } from "./NewJob.tsx";
 import { Loading, text } from "./parts.tsx";
 import { Projects } from "./Projects.tsx";
 import { Repos } from "./Repos.tsx";
+import { Settings } from "./Settings.tsx";
 import { TaskManager } from "./Tasks.tsx";
 import { useCleaning } from "./useCleaning.ts";
 
@@ -122,7 +126,11 @@ export function App() {
         ? "repos"
         : hash === "#/costs"
           ? "costs"
-          : "jobs";
+          : hash === "#/analytics"
+            ? "analytics"
+            : hash === "#/settings"
+              ? "settings"
+              : "jobs";
   const rows = overview && allJobs(overview, github?.jobs);
   const active = rows?.filter((j) => isActive(j.state)).length;
   const signOut = async () => {
@@ -170,11 +178,25 @@ export function App() {
                 active: page === "costs",
               },
               {
+                id: "analytics",
+                label: "Analytics",
+                icon: <ChartLine />,
+                href: "#/analytics",
+                active: page === "analytics",
+              },
+              {
                 id: "tasks",
                 label: "Task Manager",
                 icon: <Activity />,
                 href: "#/tasks",
                 active: page === "tasks",
+              },
+              {
+                id: "settings",
+                label: "Settings",
+                icon: <SettingsIcon />,
+                href: "#/settings",
+                active: page === "settings",
               },
             ],
           },
@@ -210,7 +232,11 @@ export function App() {
                 ? "Costs"
                 : page === "projects"
                   ? "Projects"
-                  : (overview?.host ?? "Jobs")
+                  : page === "analytics"
+                    ? "Analytics"
+                    : page === "settings"
+                      ? "Settings"
+                      : (overview?.host ?? "Jobs")
         }
         headerActions={
           <Button size="sm" onClick={() => setStarting("")}>
@@ -228,6 +254,10 @@ export function App() {
       >
         {page === "costs" ? (
           <Costs />
+        ) : page === "analytics" ? (
+          <Analytics />
+        ) : page === "settings" ? (
+          <Settings />
         ) : projectsTab ? (
           <Projects tab={projectsTab[1] ? "repositories" : "projects"} />
         ) : !overview || !rows ? (

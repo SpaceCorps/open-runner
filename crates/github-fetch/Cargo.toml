@@ -1,0 +1,10 @@
+[package]
+name = "github-fetch"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Reads from the GitHub API through curl: JSON, files and job logs."
+
+[dependencies]
+

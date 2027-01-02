@@ -293,7 +293,7 @@ fn now() -> i64 {
 }
 
 /// "owner/name", with nothing that could change what is asked for.
-fn check_repo(repo: &str) -> Result<()> {
+pub(crate) fn check_repo(repo: &str) -> Result<()> {
     let part = |p: &str| {
         !p.is_empty() && !p.starts_with('.') && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
     };

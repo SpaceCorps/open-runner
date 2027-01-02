@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, ensure};
+use ci_collect::Analyses;
 use include_dir::{Dir, include_dir};
 use serde::Deserialize;
 use serde_json::json;
@@ -59,6 +60,9 @@ struct App {
     seen: Mutex<Option<Vec<String>>>,
     /// Why the last collection of the history failed, until one works.
     stale: Mutex<Option<String>>,
+    analyses: Arc<Analyses>,
+    /// The file of the API key and model for the analysis.
+    ai: PathBuf,
 }
 /// The repositories the history names, each once. Without an owner it is only a project's name on the box.
 fn repositories_of(records: &[history::Record]) -> Vec<String> {
@@ -86,6 +90,8 @@ pub fn serve(host: Host, listen: SocketAddr) -> Result<()> {
         prices: settings.join("prices.toml"),
         seen: Mutex::default(),
         stale: Mutex::default(),
+        analyses: Analyses::new(settings.join("ci-cache")),
+        ai: settings.join("ai.json"),
     };
     println!("Open Runner for {}: http://{listen}/", app.host.name());
     std::thread::scope(|s| {
@@ -221,6 +227,19 @@ impl App {
                 Ok(message(200, "the projects are saved"))
             }
             (Method::Get, ["api", "repositories"]) => self.repositories(),
+            (Method::Get, ["api", "analytics"]) => self.analytics(query.get("days").map(String::as_str)),
+            (Method::Get, ["api", "ai"]) => self.ai_settings(),
+            (Method::Post, ["api", "ai"]) => {
+                // What is wrong with the request is not said: it could quote the key.
+                let new: NewAi = body(r).map_err(|_| anyhow!("the request is not right"))?;
+                self.set_ai(&new)
+            }
+            (Method::Post, ["api", "analysis"]) => self.analyse(body(r)?),
+            (Method::Get, ["api", "analysis"]) => {
+                let repository = query.get("repository").context("which repository?")?;
+                let job = query.get("job").context("which job?")?;
+                Ok(json(200, &serde_json::to_value(self.analyses.get(repository, job))?))
+            }
             (Method::Get, ["api", "tasks", machine]) => {
                 ensure!(jobs::project_name(machine) == *machine, "'{machine}' is not a machine");
                 let mut args = vec!["tasks", machine];
@@ -404,6 +423,83 @@ impl App {
         ))
     }
 
+    /// Where the time of the GitHub jobs in the saved history went.
+    fn analytics(&self, days: Option<&str>) -> Result<ResponseBox> {
+        let days: u64 = days.map_or(Ok(7), str::parse).context("days is a number")?;
+        ensure!((1..=3650).contains(&days), "days is from 1 to 3650");
+        let records = history::saved(&self.host)?;
+        let runs = records.iter().filter(|r| r.kind == "github").map(|r| ci_timings::Run {
+            repository: &r.repository,
+            job: &r.title,
+            ended: r.ended,
+            seconds: r.ended.saturating_sub(r.started),
+            failed: r.state == "failed",
+        });
+        let jobs = ci_timings::aggregate(runs, now().saturating_sub(days * 86400));
+        Ok(json(200, &json!({ "days": days, "jobs": jobs })))
+    }
+
+    fn ai_settings(&self) -> Result<ResponseBox> {
+        let settings = ai_settings::load(&self.ai)?;
+        Ok(json(
+            200,
+            &json!({
+                "configured": !settings.key.is_empty(),
+                "model": chosen(&settings),
+                "key_hint": settings.hint(),
+                "models": ci_advisor::MODELS,
+            }),
+        ))
+    }
+
+    fn set_ai(&self, new: &NewAi) -> Result<ResponseBox> {
+        if new.remove {
+            ai_settings::remove(&self.ai)?;
+        } else {
+            ensure!(
+                ci_advisor::MODELS.contains(&new.model.as_str()),
+                "that model is not offered"
+            );
+            ai_settings::save(&self.ai, new.key.as_deref(), &new.model)?;
+        }
+        self.ai_settings()
+    }
+
+    /// Starts the analysis of a job of a listed repository.
+    fn analyse(&self, new: NewAnalysis) -> Result<ResponseBox> {
+        // Only the listed ones, in the list's own spelling: the name becomes part of addresses.
+        let repository = Config::user()?
+            .actions
+            .into_iter()
+            .find(|r| r.eq_ignore_ascii_case(&new.repository))
+            .context("that repository is not listed under actions in the settings")?;
+        actions::check_repo(&repository)?;
+        ensure!(
+            !new.job.is_empty() && new.job.len() <= 300 && !new.job.chars().any(char::is_control),
+            "that is not a job"
+        );
+        let ask: Option<ci_collect::Ask> = if new.ai {
+            let settings = ai_settings::load(&self.ai)?;
+            ensure!(!settings.key.is_empty(), "set an API key for the AI first");
+            let url = anthropic_call::url(std::env::var("OPEN_RUNNER_AI_URL").ok().as_deref())?;
+            Some(Box::new(move |input: &ci_advisor::Input| {
+                let model = chosen(&settings);
+                let body = ci_advisor::request(model, input).to_string();
+                let headers = ci_advisor::headers(model);
+                let (status, answer) =
+                    anthropic_call::post(&url, &settings.key, &headers, &body).map_err(|e| format!("{e:#}"))?;
+                ci_advisor::answer(model, status, &answer)
+            }))
+        } else {
+            None
+        };
+        let github = github_fetch::Client::new(actions::token()?);
+        Ok(match self.analyses.start(github, &repository, &new.job, ask) {
+            Ok(report) => json(200, &serde_json::to_value(report)?),
+            Err(ci_collect::Busy) => message(409, "another analysis is running, try again when it is done"),
+        })
+    }
+
     /// Next to the prices.
     fn projects(&self) -> PathBuf {
         self.prices.with_file_name("projects.toml")
@@ -531,6 +627,32 @@ struct NewRepo {
     #[serde(default)]
     name: String,
     disk: String,
+}
+
+#[derive(Deserialize)]
+struct NewAi {
+    key: Option<String>,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    remove: bool,
+}
+
+#[derive(Deserialize)]
+struct NewAnalysis {
+    repository: String,
+    job: String,
+    ai: bool,
+}
+
+/// The chosen model, or the default when none is, or it is no longer offered.
+fn chosen(settings: &ai_settings::Settings) -> &str {
+    let offered = ci_advisor::MODELS.contains(&settings.model.as_str());
+    if offered {
+        &settings.model
+    } else {
+        ci_advisor::DEFAULT_MODEL
+    }
 }
 
 /// A job on a repository of the box, on an upload, or on nothing.

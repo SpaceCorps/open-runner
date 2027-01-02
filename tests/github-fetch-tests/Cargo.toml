@@ -1,0 +1,9 @@
+[package]
+name = "github-fetch-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+github-fetch = { path = "../../crates/github-fetch" }
+tempfile = "3"

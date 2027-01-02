@@ -361,12 +361,29 @@ each repository's 10 newest runs, with the branch, runner, waiting time and runn
    ```
 
 2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for those repositories with
-   **Actions: read-only** and nothing else. Put it in `~/.config/open-runner/github-token` (readable by you only), or in
+   **Actions: read-only** and nothing else (the [analysis](#where-the-time-goes) can also use **Contents: read-only**). Put it in `~/.config/open-runner/github-token` (readable by you only), or in
    `OPEN_RUNNER_GITHUB_TOKEN`.
 
 Do this on the computer that serves the page or runs the command. It needs `curl`. The token never reaches the browser.
 GitHub is asked at most once a minute, and less often with so many repositories and runs that this would take more than
 a fifth of the hourly call limit. One fine-grained token covers the repositories of one owner.
+
+### Where the time goes
+
+`GET /api/analytics?days=7` sums the time of the GitHub jobs in the saved history by repository and job, without asking
+GitHub. It holds the jobs of [runners on the box](#github-runners-on-the-box); the repository is known only with the
+`job-started` hook described there.
+
+One job of a repository listed under `actions` can be analysed: Open Runner reads the steps of its last 5 finished runs,
+the log of the slowest and the workflow file of that run, and names the slow test programs, tests that ran over 60
+seconds, builds and long silences in the log. This takes at most 23 calls to GitHub, and what has ended is kept in
+`~/.config/open-runner/ci-cache`. The token needs **Actions: read-only**; with **Contents: read-only** too the workflow
+file is read as well. One analysis is made at a time.
+
+With an Anthropic API key, set in the page's settings, a model can be asked why the job is slow and what to change. This
+sends the repository and job names, the timings, up to 16,000 characters of log lines and up to 32,000 of the workflow
+file to Anthropic, and is billed to that key. Nothing is sent unless you ask for it. The key and model are kept in
+`ai.json` in the settings folder, readable by you only; the page is only shown the key's last 4 characters.
 
 ### Costs
 

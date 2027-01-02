@@ -1,0 +1,15 @@
+[package]
+name = "ci-collect"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Gathers the runs of one job, analyses them and keeps the result."
+
+[dependencies]
+ci-advisor = { path = "../ci-advisor" }
+ci-timings = { path = "../ci-timings" }
+github-fetch = { path = "../github-fetch" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"

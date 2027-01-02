@@ -1,0 +1,11 @@
+[package]
+name = "anthropic-call"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "One request to the Anthropic API through curl, with the key on no command line."
+
+[dependencies]
+anyhow = "1"
+tempfile = "3"

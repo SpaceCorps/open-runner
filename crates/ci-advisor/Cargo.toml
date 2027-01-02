@@ -1,0 +1,12 @@
+[package]
+name = "ci-advisor"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "The request that asks a model about a slow CI job, and what comes back."
+
+[dependencies]
+ci-timings = { path = "../ci-timings" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

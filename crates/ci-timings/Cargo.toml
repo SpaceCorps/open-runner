@@ -1,0 +1,12 @@
+[package]
+name = "ci-timings"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Where the time of a CI job goes: history totals, step timings and what its log says."
+
+[dependencies]
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
