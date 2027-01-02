@@ -72,7 +72,7 @@ A unique prefix of the job ID works. Use `open-runner list --json` in scripts.
 Jobs can share caches and run code you supply. Keep the dashboard private and never run unreviewed
 fork pull requests on a trusted worker. See [security guidance](SECURITY.md).
 
-![Open Runner dashboard showing repository disk usage, build caches and cleanup controls](docs/web.png)
+![Checking disk and cache use and opening Add repository with sample data](docs/runner.gif)
 
 To change the default memory budget after setup, run the following commands.
 
